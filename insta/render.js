@@ -1,0 +1,265 @@
+// Brief — turns post text (copy) into Instagram slides (1080x1350 JPGs).
+// Each template slide is a background picture made ahead of time (templates/A, B, C).
+// This file writes the words and the article photo on top, then takes a screenshot
+// with Chrome (GitHub's Ubuntu machines already have Google Chrome installed).
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const DIR = __dirname;
+const TPL = path.join(DIR, 'templates');
+const LAYOUTS = JSON.parse(fs.readFileSync(path.join(TPL, 'layouts.json'), 'utf8'));
+const b64 = (f) => fs.readFileSync(f).toString('base64');
+
+const FONTS = `
+@font-face{font-family:'Anton';src:url(data:font/woff2;base64,${b64(path.join(DIR, 'fonts/anton-400.woff2'))}) format('woff2')}
+@font-face{font-family:'Archivo Black';src:url(data:font/woff2;base64,${b64(path.join(DIR, 'fonts/archivo-black-400.woff2'))}) format('woff2')}
+@font-face{font-family:'Archivo';font-weight:700;src:url(data:font/woff2;base64,${b64(path.join(DIR, 'fonts/archivo-700.woff2'))}) format('woff2')}
+@font-face{font-family:'Oswald';font-weight:600;src:url(data:font/woff2;base64,${b64(path.join(DIR, 'fonts/oswald-600.woff2'))}) format('woff2')}`;
+
+const CSS = `${FONTS}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1080px;height:1350px;overflow:hidden}
+body{position:relative;background:#3a5bd6;-webkit-font-smoothing:antialiased}
+.bg{position:absolute;left:0;top:0;width:1080px;height:1350px}
+.abs{position:absolute}
+.fit{overflow:hidden}
+.tag{position:absolute;background:#111;color:#fff;font:600 21px/1 'Oswald';letter-spacing:3.4px;padding:8px 13px 9px;white-space:nowrap}
+.wm{position:absolute;right:24px;bottom:16px;color:#fff;font:700 20px 'Archivo';text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.arch{font-family:'Archivo Black';line-height:1.06}
+.anton{font-family:'Anton';line-height:1.24}
+.archivo{font-family:'Archivo';font-weight:700;line-height:1.3}
+.dark{text-shadow:0 3px 0 rgba(14,22,66,.45),0 6px 16px rgba(0,0,0,.35)}
+.soft{text-shadow:0 2px 0 rgba(0,0,0,.18)}
+.pts p{margin-top:.62em}
+.pts p:first-child{margin-top:0}
+ul{padding-left:1.05em}
+li{margin-top:.6em}
+li:first-child{margin-top:0}
+li::marker{font-size:.9em}
+.photo{position:absolute;overflow:hidden;background:#ddd}
+.photo img{width:100%;height:100%;object-fit:cover;object-position:center 30%;display:block}
+`;
+
+// ── text helpers ──────────────────────────────────────────────────
+const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// *words* in the copy become the yellow highlight
+const rich = (s, color) => esc(s).replace(/\*([^*]+)\*/g, (_, w) => color ? `<span style="color:${color}">${w}</span>` : w);
+const plain = (s) => String(s == null ? '' : s).replace(/\*/g, '');
+function richTitle(s, color) {
+  if (/\*[^*]+\*/.test(s || '')) return rich(s, color);
+  // no highlight marked: highlight the last word
+  return esc(s).replace(/(\S+)\s*$/, `<span style="color:${color}">$1</span>`);
+}
+const box = ([x, y, w, h]) => `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+const fit = (max, min, extra = '') => `class="abs fit ${extra}" data-max="${max}" data-min="${min}"`;
+const tag = (xy, text = 'BRIEF · WORLD NEWS') => xy ? `<div class="tag" style="left:${xy[0]}px;top:${xy[1]}px">${text}</div>` : '';
+const SWIPE = 'SWIPE FOR THE FULL STORY →';
+// a title that shrinks on its own until it fits in `lines` lines (sizes in px, not tied to the body text)
+const ttl = (html, max, min, lines, style) => `<div class="ttl arch" data-max="${max}" data-min="${min}" data-lines="${lines}" style="${style}">${html}</div>`;
+
+function photoBox(L, src, ring) {
+  if (!src) return '';
+  const [x, y, w, h, r] = L;
+  const border = ring ? `border:5px solid ${ring};` : '';
+  return `<div class="photo" style="${box([x, y, w, h])};border-radius:${r || 0}px;${border}"><img src="${src}"></div>`;
+}
+
+// ── one slide ─────────────────────────────────────────────────────
+function slideBody(t, name, L, c, ctx) {
+  const out = [];
+  const credit = ctx.credit ? `Photo: ${esc(ctx.credit)}` : '';
+  const sources = `Sources: ${esc(c.sources || ctx.sources || '')}${ctx.date ? ' · ' + esc(ctx.date) : ''}`;
+  switch (L.kind) {
+    case 'cover': {
+      out.push(tag(L.tag));
+      out.push(`<div ${fit(80, 44, 'arch dark')} style="${box(L.title)};color:${L.title_color}">${richTitle(c.title, L.accent)}</div>`);
+      out.push(`<div ${fit(36, 22, 'anton dark')} style="${box(L.sub)};color:${L.sub_color}">${rich(c.sub, L.accent)}</div>`);
+      out.push(photoBox(L.photo, ctx.photo, '#2E4FD6'));
+      if (ctx.photo && credit) out.push(`<div ${fit(30, 18, 'anton')} style="${box(L.credit)};color:${L.credit_color};text-align:center">${credit}</div>`);
+      out.push(tag(L.swipe, SWIPE));
+      break;
+    }
+    case 'cover_b': {
+      out.push(tag(L.tag));
+      out.push(`<div ${fit(104, 56, 'arch dark')} style="${box(L.title)};color:${L.title_color}">${richTitle(c.title, L.accent)}</div>`);
+      out.push(`<div class="abs arch soft" style="left:${L.kicker[0]}px;top:${L.kicker[1]}px;font-size:76px;color:${L.accent}">${esc(plain(c.kicker || 'HOW?')).toUpperCase()}</div>`);
+      const paras = (c.kicker_text || []).map(p => `<p>${rich(p, '#C9A22E')}</p>`).join('');
+      out.push(`<div ${fit(34, 20, 'anton pts')} style="${box(L.kicker_text)};color:${L.body_color}">${paras}</div>`);
+      if (ctx.photo) {
+        const [fx, fy, fw, fh] = L.photo_frame; const [px, py, pw, ph] = L.photo;
+        out.push(`<div class="abs" style="${box([fx, fy, fw, fh])};background:#fbfbf8;transform:rotate(${L.photo_rot}deg);box-shadow:8px 14px 26px rgba(8,14,40,.45)">
+          <div class="photo" style="${box([px - fx, py - fy, pw, ph])}"><img src="${ctx.photo}"></div></div>`);
+        if (credit) out.push(`<div class="abs archivo" style="${box(L.credit)};color:#fff;font-size:19px;text-align:center;text-shadow:0 1px 4px rgba(0,0,0,.8)">${credit}</div>`);
+      }
+      out.push(tag(L.swipe, SWIPE));
+      break;
+    }
+    case 'cover_c': {
+      out.push(tag(L.tag));
+      out.push(`<div ${fit(34, 20)} style="${box(L.title)}">
+        ${ttl(esc(plain(c.title)), 66, 40, 3, `color:${L.title_color};line-height:1.16`)}
+        <div class="anton" style="margin-top:.3em;color:${L.sub_color}">${rich(c.sub, L.accent)}</div></div>`);
+      out.push(photoBox(L.photo, ctx.photo));
+      if (ctx.photo && credit) out.push(`<div class="abs archivo" style="${box(L.credit)};color:${L.credit_color};font-size:16px;text-align:right">${credit}</div>`);
+      out.push(`<div ${fit(74, 36, 'arch')} data-vcenter="1" style="${box(L.know)};color:#111;text-align:center;line-height:1.18"><span>${esc(c.know_title || "Here's what we know so far")}</span></div>`);
+      out.push(tag(L.swipe, SWIPE));
+      break;
+    }
+    case 'bullets': case 'bullets_c': {
+      const isB4 = !!L.sources;
+      const title = isB4 ? c.s4_title : c.s2_title;
+      const points = (isB4 ? c.s4_points : c.s2_points) || [];
+      const font = L.body_font === 'archivo' ? 'archivo' : 'anton';
+      const hl = L.kind === 'bullets_c' ? null : L.accent;
+      const shadow = L.shadow === 'dark' ? 'dark' : '';
+      const head = L.kind === 'bullets_c' ? esc(plain(title)) : richTitle(title, L.accent);
+      const tmax = L.kind === 'bullets_c' ? 92 : t === 'A' ? 100 : 92;
+      let inner = ttl(head, tmax, 54, L.kind === 'bullets_c' ? 2 : 3, `width:${L.head_w}px;color:${L.title_color}`).replace('class="ttl arch"', `class="ttl arch ${shadow}"`);
+      const pts = L.kind === 'bullets_c' ? points.slice(0, 3) : points;
+      if (!isB4 && t === 'A' && c.s2_sub) inner += `<div class="anton" style="width:${L.head_w}px;font-size:1.5em;color:${L.sub_color};margin-top:.15em;line-height:1.18">${rich(c.s2_sub, L.accent)}</div>`;
+      if (L.justify) {
+        inner += `<div class="${font} pts" style="margin-top:.75em;color:${L.body_color};text-align:justify">${pts.map(p => `<p>• ${rich(p, hl)}</p>`).join('')}</div>`;
+      } else {
+        inner += `<ul class="${font}" style="margin-top:.75em;color:${L.body_color}">${pts.map(p => `<li>${rich(p, L.kind === 'bullets_c' ? L.accent : '#B8901F')}</li>`).join('')}</ul>`;
+      }
+      if (isB4) inner += `<div class="${font}" style="margin-top:1em;color:#111;font-size:.82em">${sources}</div>`;
+      const bmax = L.body_font === 'archivo' ? 38 : t === 'A' ? 44 : 36;
+      out.push(`<div ${fit(bmax, 19)} style="${box(L.box)}">${inner}</div>`);
+      if (L.kind === 'bullets_c' && ctx.photo2) out.push(photoBox(L.photo, ctx.photo2));
+      out.push(tag(L.tag));
+      break;
+    }
+    case 'stats': {
+      (c.stats || []).slice(0, 4).forEach((s, i) => {
+        const [x, y, w, h] = L.cards[i];
+        out.push(`<div ${fit(124, 36, 'arch')} style="${box([x + 22, y + 22, w - 44, L.box_h])};color:#fff;white-space:nowrap;display:flex;align-items:center;justify-content:center">${esc(s.value)}</div>`);
+        out.push(`<div ${fit(34, 18, 'anton')} data-vcenter="1" style="${box([x + 24, y + 22 + L.box_h + 12, w - 48, h - L.box_h - 58])};color:${L.label_color};text-align:center;line-height:1.2"><span>${esc(plain(s.label))}</span></div>`);
+      });
+      break;
+    }
+    case 'next': {
+      const items = (c.next || []).map(n => `<p><span style="color:${L.label_color}">${esc(plain(n.label))}</span>: ${rich(n.text, L.label_color)}</p>`).join('');
+      out.push(`<div ${fit(42, 20)} style="${box(L.box)}">
+        ${ttl(esc(plain(c.next_title || "What's Next?")), 100, 56, 1, `color:${L.title_color}`)}
+        <div class="anton pts" style="margin-top:.6em;color:${L.body_color};text-align:center">${items}</div>
+        <div class="anton" style="margin-top:.8em;color:#111;font-size:.86em">${sources}</div></div>`);
+      out.push(tag(L.tag));
+      break;
+    }
+    case 'next_c': {
+      const items = (c.unknown || []).map(u => `<li>${rich(u, L.label_color)}</li>`).join('');
+      out.push(`<div ${fit(38, 19)} style="${box(L.box)}">
+        ${ttl(esc(plain(c.unknown_title || "What we don't know")), 86, 50, 1, `color:${L.title_color}`)}
+        <ul class="anton" style="margin-top:.7em;color:${L.body_color}">${items}</ul>
+        <div class="anton" style="margin-top:1.1em;color:#111">We'll update as more comes out.</div>
+        <div class="anton" style="color:#111"><span style="color:${L.label_color}">Sources</span>: ${esc(c.sources || ctx.sources || '')}</div></div>`);
+      break;
+    }
+    case 'two': {
+      const [a, b] = c.two || [];
+      const part = (p, col) => `${ttl(esc(plain(p.title)), 60, 36, 2, `color:${col};line-height:1.05`)}
+        <div class="anton pts" style="margin-top:.5em;color:${L.body_color}">${String(p.text || '').split(/\n+/).map(x => `<p>${rich(x, '#D9B441')}</p>`).join('')}</div>`;
+      out.push(`<div ${fit(40, 16)} style="${box(L.top)}">${part(a, L.top_color)}</div>`);
+      out.push(`<div ${fit(40, 16)} style="${box(L.bottom)}">${part(b, L.bottom_color)}</div>`);
+      break;
+    }
+    case 'recruit': {
+      out.push(`<div class="abs arch" style="${box(L.title)};font-size:104px;color:#fff;text-shadow:0 3px 0 rgba(14,22,66,.3)">Opportunities!</div>`);
+      out.push(`<div ${fit(48, 28, 'anton')} style="${box(L.t1)};color:#111;line-height:1.2">${rich("We're currently looking for *student reporters* in countries around the world to help make news clearer and more engaging for teens.", '#F2CC3D')}</div>`);
+      out.push(`<div ${fit(48, 28, 'anton')} style="${box(L.t2)};color:#111;line-height:1.2">If you're interested in reporting, writing, or explaining current events fill out this google form!</div>`);
+      out.push(tag(L.tag));
+      break;
+    }
+  }
+  if (L.watermark) out.push('<div class="wm">@brief_world_news</div>');
+  return out.join('\n');
+}
+
+// shrinks text until it fits its box (runs inside the page)
+function FIT() {
+  for (const el of document.querySelectorAll('.ttl')) {
+    let fs = Number(el.dataset.max); const min = Number(el.dataset.min), lines = Number(el.dataset.lines);
+    el.style.fontSize = fs + 'px';
+    const lh = () => parseFloat(getComputedStyle(el).lineHeight) || fs * 1.06;
+    const over = () => el.getBoundingClientRect().height > lines * lh() + 2 || el.scrollWidth > el.clientWidth + 1;
+    while (over() && fs > min) { fs -= 1; el.style.fontSize = fs + 'px'; }
+  }
+  for (const el of document.querySelectorAll('.fit')) {
+    let fs = Number(el.dataset.max); const min = Number(el.dataset.min);
+    el.style.fontSize = fs + 'px';
+    const over = () => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+    while (over() && fs > min) { fs -= 1; el.style.fontSize = fs + 'px'; }
+    if (el.dataset.vcenter && el.firstElementChild) {
+      const h = el.firstElementChild.getBoundingClientRect().height;
+      el.style.paddingTop = Math.max(0, (el.clientHeight - h) / 2) + 'px';
+    }
+    el.dataset.final = fs;
+    if (over()) el.dataset.overflow = '1';
+  }
+  return [...document.querySelectorAll('[data-overflow]')].length;
+}
+
+// which slides this story gets
+function slidesFor(t, c) {
+  return LAYOUTS.order[t].filter((name) => {
+    const k = LAYOUTS[t][name].kind;
+    if (k === 'stats') return Array.isArray(c.stats) && c.stats.length >= 4;
+    if (k === 'two') return Array.isArray(c.two) && c.two.length >= 2;
+    if (k === 'next') return Array.isArray(c.next) && c.next.length > 0;
+    if (k === 'next_c') return Array.isArray(c.unknown) && c.unknown.length > 0;
+    if (name === 'matters') return Array.isArray(c.s4_points) && c.s4_points.length > 0;
+    return true;
+  });
+}
+
+function chromePath() {
+  const tries = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'];
+  for (const p of tries) if (p && fs.existsSync(p)) return p;
+  throw new Error('Could not find Chrome. Set CHROME_PATH to your Chrome or Chromium program.');
+}
+
+function dateET(d = new Date()) {
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'numeric', day: 'numeric', year: 'numeric' }).formatToParts(d);
+  const g = (t) => p.find(x => x.type === t).value;
+  const M = ['Jan.', 'Feb.', 'March', 'April', 'May', 'June', 'July', 'Aug.', 'Sept.', 'Oct.', 'Nov.', 'Dec.'];
+  return `${M[Number(g('month')) - 1]} ${g('day')}, ${g('year')}`;
+}
+
+// copy = the post text, ctx = { photo, photo2 (data: URLs), credit, sources, date }
+async function renderPost(template, copy, ctx, outDir) {
+  const { chromium } = require('playwright-core');
+  fs.mkdirSync(outDir, { recursive: true });
+  const browser = await chromium.launch({ executablePath: chromePath(), args: ['--no-sandbox', '--font-render-hinting=none'] });
+  const files = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 1350 }, deviceScaleFactor: 1 });
+    const names = slidesFor(template, copy);
+    for (let i = 0; i < names.length; i++) {
+      const L = LAYOUTS[template][names[i]];
+      const bg = `data:image/jpeg;base64,${b64(path.join(TPL, template, names[i] + '.jpg'))}`;
+      const html = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>
+        <img class="bg" src="${bg}">${slideBody(template, names[i], L, copy, { date: dateET(), ...ctx })}</body></html>`;
+      await page.setContent(html, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts.ready);
+      const overflow = await page.evaluate(FIT);
+      if (overflow) console.log(`  note: some text on ${template}/${names[i]} is at its smallest size`);
+      const out = path.join(outDir, `${i + 1}.jpg`);
+      await page.screenshot({ path: out, type: 'jpeg', quality: 88 });
+      files.push(out);
+    }
+  } finally { await browser.close(); }
+  return files;
+}
+
+module.exports = { renderPost, slidesFor, dateET, TEMPLATES: Object.keys(LAYOUTS.order) };
+
+// Try it:  node insta/render.js insta/fixtures/sample-copy.json A out/
+if (require.main === module) {
+  const [copyFile, t = 'A', out = 'out'] = process.argv.slice(2);
+  const copy = JSON.parse(fs.readFileSync(copyFile, 'utf8'));
+  renderPost(t, copy, { sources: copy.sources, credit: '' }, out)
+    .then(f => console.log('made', f.length, 'slides in', out))
+    .catch(e => { console.error(e); process.exit(1); });
+}

@@ -1,49 +1,97 @@
-# Brief breaking news alerts
+# Brief: breaking news alerts + automatic Instagram posts
 
-Checks about 15 major news outlets every 5 minutes. When 4 or more of them
-publish the same story within 90 minutes, the AI rates how big it is (1-10).
-If it's a 7 or higher, you get an alert with the headline, a short summary,
-which outlets are covering it (with links), and a video hook idea.
+## What it does
 
-## 1. Pick where alerts go (one or both)
+1. Every 5 minutes, GitHub checks about 16 news outlets (`breaking-alerts.js`). Big stories still get a Discord alert, same as before.
+2. The bot also makes Instagram posts, but only about stories that are **trending or likely to go viral**:
+   - breaking alerts the AI rates 7/10 or higher for viral potential, or that match what people are searching on Google right now (Google Trends) or reading on Wikipedia
+   - every 2 hours it also checks Google Trends for a trending story that fits Brief (no game scores, gossip or rumors)
 
-**Discord (best for a team):** make a server with a channel like #breaking,
-then go to the channel's Settings > Integrations > Webhooks > New Webhook >
-Copy Webhook URL. Invite Gustavo and your co-founder.
+   For the story it picks:
+   - it reads the actual news articles
+   - the AI writes the slides and the caption using only facts from those articles, with hook phrases ("JUST IN", "This is huge", "Here's what you need to know") and the exact words people are searching for on the slides, in the caption and in the hashtags (5, Instagram's limit)
+   - a second AI pass checks it against the articles, and every number is checked automatically (numbers that aren't in the articles get taken out)
+   - it makes the slides in the next template: **A** (swap style) → **B** (newspaper style) → **C** (D.C. style) → A …
+3. A preview shows up in your Discord channel with ✅ and ❌ under it. Tap ✅ and it posts to Instagram within about 5–15 minutes. Tap ❌ to skip it.
 
-**Phone (ntfy):** install the free ntfy app, tap +, and subscribe to a topic
-with a hard-to-guess name like `brief-breaking-7x92k`. Anyone who knows the
-name can read it, so don't use something simple.
+Limits: 2 posts a day max, at least 3 hours apart, only between 7 AM and 11 PM Eastern. Previews you don't answer expire after 12 hours.
 
-## 2. Run it for free with GitHub Actions
+The slides use the article's main photo with a "Photo: outlet" credit. If there's no usable photo, the photo spot shows the built-in yellow art instead.
 
-1. Make a new **public** GitHub repository (public repos get unlimited free
-   Actions minutes; a private one would run out of free minutes at every 5 min).
-2. Upload `breaking-alerts.js` and the `.github/workflows/breaking-alerts.yml`
-   file, keeping that folder path exactly.
-3. In the repo go to Settings > Secrets and variables > Actions > New repository
-   secret, and add whichever you use:
-   - `DISCORD_WEBHOOK_URL`
-   - `NTFY_TOPIC`
-   - `GROQ_API_KEY` (your Groq key)
-   Secrets stay private even in a public repo. Never paste keys into the code.
-4. Go to the Actions tab, open "Brief breaking news alerts" and click
-   "Run workflow" to test it. After that it runs by itself every 5 minutes.
+---
 
-Notes: GitHub sometimes runs scheduled jobs a few minutes late. It also pauses
-schedules in public repos with no activity for 60 days, so make a small commit
-now and then (or re-enable it in the Actions tab).
+## Setup (about 20 minutes)
 
-## Test your setup
+### Step 1: Put the files in your GitHub repo
+Upload everything in this folder to the repo that runs your alerts, keeping the folders as they are (`insta/`, `tools/`, `.github/workflows/`). It replaces the old `breaking-alerts.js` and workflow file.
 
-On your own computer (Node 18+):
+The repo has to stay **public**. Instagram downloads the slides from it, and public repos get free Actions minutes. No keys are in the code. They all go in secrets (step 4).
 
-    DISCORD_WEBHOOK_URL=... NTFY_TOPIC=... node breaking-alerts.js --test
+### Step 2: Make the Discord bot
+1. Go to discord.com/developers/applications → **New Application** → name it something like "Brief Bot".
+2. Click **Bot** on the left → **Reset Token** → copy it. This is your `DISCORD_BOT_TOKEN`. Don't share it.
+3. Click **OAuth2** → **URL Generator** → check **bot**. Under bot permissions check: View Channels, Send Messages, Attach Files, Embed Links, Add Reactions, Read Message History. Open the link at the bottom and add the bot to your server.
+4. In Discord: User Settings → Advanced → turn on **Developer Mode**. Right-click the channel where you want the previews → **Copy Channel ID**. This is your `DISCORD_CHANNEL_ID`.
 
-`--dry` shows what it would alert without sending anything.
+### Step 3: Get the Instagram token
+1. Go to developers.facebook.com → **My Apps** → **Create App**. Pick the use case for managing messaging and content on Instagram.
+2. In the app, open **Instagram** → **API setup with Instagram business login**.
+3. Click **Add account** / **Generate token** next to @brief_world_news and log in to Instagram. Copy the token. This is your `IG_ACCESS_TOKEN`. It lasts 60 days, and step 5 renews it for you.
+   - If it asks you to accept a tester invite first: on instagram.com go to Settings → Apps and websites → Tester invites → Accept, then try again.
+   - The account has to be public and professional (you already switched it to Creator).
+4. The app can stay in development mode. You're only posting to your own account.
 
-## Tuning
+### Step 4: Add the secrets
+On GitHub: your repo → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**. Add:
 
-Too many alerts: raise `MIN_SCORE` to 8 or `MIN_OUTLETS` to 5.
-Missing stories: lower `MIN_OUTLETS` to 3.
-Set these as extra lines under `env:` in the workflow file.
+| Secret | What it is |
+|---|---|
+| `DISCORD_BOT_TOKEN` | from step 2 |
+| `DISCORD_CHANNEL_ID` | from step 2 |
+| `IG_ACCESS_TOKEN` | from step 3 |
+
+Keep the ones you already have (`GROQ_API_KEY`, `DISCORD_WEBHOOK_URL`, `NTFY_TOPIC`).
+
+### Step 5: Let the Instagram token renew itself
+1. Go to github.com/settings/personal-access-tokens → **Generate new token** (fine-grained).
+2. Repository access: only this repo. Permissions: **Secrets → Read and write**. Pick the longest expiration.
+3. Add it as a repo secret named `GH_PAT`.
+
+The "Refresh Instagram token" workflow then renews the token on the 1st and 15th of every month. You can also run it by hand from the Actions tab.
+
+### Step 6: Test it
+Go to the **Actions** tab → **Breaking news alerts + Instagram posts** → **Run workflow**:
+- **mode = check**: posts a checklist in your Discord channel showing which keys work.
+- **mode = sample**: sends a sample post (the Ghana malaria story) to Discord. Tap ✅ to test approvals. A sample never gets posted.
+- **url = any article link**: makes a real draft from that article right away. Good for testing, or for posting a story the bot didn't pick.
+
+---
+
+## Settings you can change
+Repo → Settings → Secrets and variables → Actions → **Variables** tab → New repository variable.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `POST_MIN_SCORE` | 7 | how big a breaking story has to be (1–10) to be considered for Instagram |
+| `VIRAL_MIN_SCORE` | 7 | how likely to go viral (1–10) a story has to be, unless it's trending on Google or huge news (9+) |
+| `TREND_MIN_TRAFFIC` | 20000 | how many Google searches a trend needs before the bot considers it |
+| `TREND_CHECK_HOURS` | 2 | how often it checks Google Trends for a new story |
+| `USE_TRENDS` | true | false = only use breaking alerts, no Google Trends |
+| `MAX_POSTS_PER_DAY` | 2 | most posts in one day |
+| `MIN_HOURS_BETWEEN_POSTS` | 3 | hours between posts |
+| `POST_HOURS` | 7-22 | hours (Eastern) when posting is allowed |
+| `MAX_DRAFTS_PER_DAY` | 4 | most previews it sends you in a day |
+| `DRAFT_EXPIRE_HOURS` | 12 | how long a preview waits for your ✅ |
+| `DISCORD_APPROVER_IDS` | anyone | your Discord user ID (comma list for more people) so only you can approve |
+| `USE_ARTICLE_PHOTOS` | true | false = always use the built-in art instead of news photos |
+| `AUTO_POST` | false | true = post without waiting for ✅ (you can still ❌ within 5 minutes) |
+| `AI_LABEL` | false | true = adds Instagram's "AI info" label to posts |
+
+## Good to know
+- **Music and Stories can't be done by the API.** Instagram doesn't let apps add songs or post Stories, so posts go up without music.
+- **Photos:** news photos belong to the outlet or photographer. A credit line isn't permission, so an outlet can ask Instagram to take a post down. If that becomes a problem, set `USE_ARTICLE_PHOTOS` to false.
+- **Still read the preview before you tap ✅**, especially for crime stories. The fact check catches a lot, but not everything.
+- The slide backgrounds are in `insta/templates/`. The Python code that drew them is in `tools/`, in case you want to change the art later.
+- See what a template looks like on your own computer: `npm install`, then `node insta/render.js insta/fixtures/sample-copy.json B out/` (needs Google Chrome installed).
+- GitHub pauses scheduled workflows in public repos after 60 days with no new commits. Posting pushes the slide pictures, which counts, but if alerts ever stop, check the Actions tab and turn the workflow back on.
+- Keys that were pasted into code or chats before (the Groq, Pexels and JSONBin keys in the old index.html, and the old Discord webhook URL) should be replaced with new ones.

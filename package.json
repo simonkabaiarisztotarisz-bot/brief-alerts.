@@ -1,0 +1,16 @@
+{
+  "name": "brief-alerts",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Brief breaking news alerts + automatic Instagram posts",
+  "scripts": {
+    "alerts": "node breaking-alerts.js",
+    "posts": "node insta/post-maker.js",
+    "check": "node insta/post-maker.js --check",
+    "sample": "node insta/render.js insta/fixtures/sample-copy.json"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}

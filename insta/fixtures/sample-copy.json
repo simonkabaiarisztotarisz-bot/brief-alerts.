@@ -1,0 +1,77 @@
+{
+  "title": "An Old Malaria Drug Could *Return*",
+  "sub": "Ghana's malaria germs aren't resistant to chloroquine anymore",
+  "kicker": "HOW?",
+  "kicker_text": [
+    "Ghana stopped using chloroquine in 2005 because malaria parasites had become resistant to it.",
+    "A new University of Ghana study tested blood from 1,037 kids and found that 98.3% of the malaria germs are no longer resistant.",
+    "That could mean a cheap treatment comes back for families who can't afford newer drugs."
+  ],
+  "know_title": "Here's what we know so far",
+  "s2_title": "What *Changed*",
+  "s2_sub": "what scientists found in *Ghana's* malaria germs",
+  "s2_points": [
+    "Ghana dropped chloroquine in *2005* after malaria parasites became resistant to it.",
+    "University of Ghana researchers tested blood from *1,037 kids* with malaria.",
+    "They found that *98.3%* of the malaria germs are no longer resistant to the drug.",
+    "Chloroquine is cheap, so it could help families who can't afford newer medicines."
+  ],
+  "stats": [
+    {
+      "value": "2005",
+      "label": "The year Ghana stopped using chloroquine"
+    },
+    {
+      "value": "1,037",
+      "label": "Kids whose blood was tested in the study"
+    },
+    {
+      "value": "98.3%",
+      "label": "Of the malaria germs are no longer resistant"
+    },
+    {
+      "value": "20+ yrs",
+      "label": "Since Ghana stopped using the drug"
+    }
+  ],
+  "s4_title": "Why It *Matters*",
+  "s4_points": [
+    "A cheap drug working again could make malaria treatment easier to afford.",
+    "But it hasn't been tested on sick patients yet.",
+    "Scientists warn that using it alone could bring the resistance right back."
+  ],
+  "two": [
+    {
+      "title": "The Good News",
+      "text": "98.3% of the malaria germs tested are no longer resistant, so the cheap drug might work again."
+    },
+    {
+      "title": "The Catch",
+      "text": "It hasn't been tested on sick patients yet, and scientists warn that using it alone could bring the resistance right back."
+    }
+  ],
+  "next_title": "What's Next?",
+  "next": [
+    {
+      "label": "The tests",
+      "text": "Chloroquine still has to be tested on people who are sick with malaria."
+    },
+    {
+      "label": "The warning",
+      "text": "Scientists say using it alone could bring the resistance right back."
+    }
+  ],
+  "unknown": [
+    "Whether chloroquine will actually cure sick patients again.",
+    "When, or if, Ghana will bring the drug back."
+  ],
+  "sources": "Talk Africa, Graphic Online",
+  "caption": "This malaria drug stopped working 20 years ago. Now it might be back 💊👀",
+  "hashtags": [
+    "#malaria",
+    "#ghana",
+    "#globalhealth",
+    "#sciencenews",
+    "#worldnews"
+  ]
+}

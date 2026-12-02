@@ -16,6 +16,8 @@
 //    WINDOW_MIN           how close together they must publish, in minutes (default 90)
 //    MIN_SCORE            AI importance needed to alert, 1-10 (default 7)
 //    STATE_FILE           where past alerts are remembered (default breaking-state.json)
+//    POST_MIN_SCORE       AI importance needed to be considered for an Instagram post (default 7)
+//                         (insta/post-maker.js then picks the stories most likely to go viral)
 //
 //  Run:
 //    node breaking-alerts.js           keeps running, checks every few minutes
@@ -37,6 +39,7 @@ const CONFIG = {
   windowMin: num(process.env.WINDOW_MIN, 90),
   minScore: num(process.env.MIN_SCORE, 7),
   stateFile: process.env.STATE_FILE || 'breaking-state.json',
+  postMinScore: num(process.env.POST_MIN_SCORE, 7),
 };
 const ARGS = new Set(process.argv.slice(2));
 const DRY = ARGS.has('--dry');
@@ -164,7 +167,9 @@ Answer with JSON only:
  "importance": 1-10 (how big is this for a world news app for teenagers? 9-10 = major world event such as a war starting, a huge disaster, a world leader dying, a historic election result; 7-8 = big national or international story; 1-6 = routine news),
  "headline": "clear, neutral headline, max 90 characters, using only facts from the headlines",
  "summary": "one or two plain sentences on what happened, using only facts from the headlines",
- "hook": "opening line for a short news video, max 12 words, accurate, no clickbait"}`;
+ "hook": "opening line for a short news video, max 12 words, accurate, no clickbait",
+ "viral": 1-10 (how likely teens on Instagram and TikTok are to share, comment on or search this: surprising moments, famous people, tech, money, school, sports stars, internet culture and things that affect daily life score high; routine politics, dry statistics and far-away local news score low),
+ "keywords": ["2-4 short search terms people would type to find this story"]}`;
   for (const model of ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant']) {
     try {
       const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -176,7 +181,8 @@ Answer with JSON only:
       if (d.error) { log(`AI (${model}) error: ${d.error.message}`); continue; }
       const txt = String(d.choices[0].message.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
       const j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
-      return { same: j.same_event !== false, score: Number(j.importance) || 0, headline: String(j.headline || ''), summary: String(j.summary || ''), hook: String(j.hook || '') };
+      return { same: j.same_event !== false, score: Number(j.importance) || 0, viral: Number(j.viral) || 0, headline: String(j.headline || ''), summary: String(j.summary || ''), hook: String(j.hook || ''),
+        keywords: (Array.isArray(j.keywords) ? j.keywords : []).map(k => String(k).slice(0, 40)).filter(Boolean).slice(0, 4) };
     } catch (e) { log(`AI (${model}) failed: ${e.message}`); }
   }
   return null;
@@ -196,7 +202,7 @@ async function sendAlert(a) {
     '',
     `Covered by ${outlets.length} outlets: ${outlets.join(', ')}`,
     a.hook ? `Video hook idea: ${a.hook}` : '',
-    a.score ? `Importance: ${a.score}/10` : 'Not AI-checked (no Groq key or the AI was down)',
+    a.score ? `Importance: ${a.score}/10${a.viral ? ` · Viral potential: ${a.viral}/10` : ''}` : 'Not AI-checked (no Groq key or the AI was down)',
   ].filter(x => x !== null);
   if (DRY) { log('[DRY RUN] would alert:', a.headline, '\n' + lines.join('\n')); return; }
   const jobs = [];
@@ -277,9 +283,22 @@ async function checkOnce(state) {
       summary: (ai && ai.summary) || group[0].desc || '',
       hook: ai ? ai.hook : '',
       score: ai ? ai.score : 0,
+      viral: ai ? ai.viral : 0,
       items: group,
     });
     links.forEach(l => { state.alerted[l] = now; });
+
+    // Big enough for Instagram too? Hand it to the post maker (insta/post-maker.js)
+    if (!DRY && ai && ai.same && ai.score >= CONFIG.postMinScore) {
+      state.insta = state.insta || {};
+      state.insta.queue = state.insta.queue || [];
+      state.insta.queue.push({
+        id: 'p' + now.toString(36), ts: now, score: ai.score, viral: ai.viral, keywords: ai.keywords, kind: 'breaking',
+        headline: ai.headline || group[0].title, summary: ai.summary || '',
+        links: pickLinks(group).slice(0, 6).map(i => ({ outlet: i.outlet, link: i.link, title: i.title })),
+      });
+      log('queued for an Instagram post:', ai.headline || group[0].title);
+    }
   }
   state._loaded = true;
   saveState(state);

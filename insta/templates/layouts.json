@@ -1,0 +1,421 @@
+{
+ "A": {
+  "cover": {
+   "kind": "cover",
+   "tag": [
+    130,
+    158
+   ],
+   "title": [
+    150,
+    240,
+    590,
+    210
+   ],
+   "sub": [
+    150,
+    452,
+    780,
+    54
+   ],
+   "photo": [
+    222,
+    535,
+    636,
+    500,
+    14
+   ],
+   "credit": [
+    200,
+    1050,
+    680,
+    52
+   ],
+   "swipe": [
+    612,
+    1158
+   ],
+   "title_color": "#FFFFFF",
+   "accent": "#F2D45C",
+   "sub_color": "#FFFFFF",
+   "shadow": "dark",
+   "credit_color": "#2E4FD6"
+  },
+  "bullets": {
+   "kind": "bullets",
+   "box": [
+    112,
+    190,
+    862,
+    1010
+   ],
+   "head_w": 540,
+   "title_color": "#2E4FD6",
+   "accent": "#F2D45C",
+   "sub_color": "#2E4FD6",
+   "body_color": "#2E4FD6",
+   "body_font": "anton",
+   "shadow": "none",
+   "justify": true
+  },
+  "stats": {
+   "kind": "stats",
+   "cards": [
+    [
+     75,
+     75,
+     415,
+     555
+    ],
+    [
+     590,
+     75,
+     415,
+     555
+    ],
+    [
+     75,
+     700,
+     415,
+     555
+    ],
+    [
+     590,
+     700,
+     415,
+     555
+    ]
+   ],
+   "box_h": 300,
+   "label_color": "#111111"
+  },
+  "next": {
+   "kind": "next",
+   "box": [
+    112,
+    190,
+    862,
+    660
+   ],
+   "tag": [
+    737,
+    1152
+   ],
+   "title_color": "#2E4FD6",
+   "label_color": "#D9B441",
+   "body_color": "#2E4FD6",
+   "shadow": "none"
+  }
+ },
+ "order": {
+  "A": [
+   "cover",
+   "bullets",
+   "stats",
+   "next"
+  ],
+  "B": [
+   "cover",
+   "bullets",
+   "stats",
+   "matters",
+   "recruit"
+  ],
+  "C": [
+   "cover",
+   "bullets",
+   "two",
+   "next",
+   "recruit"
+  ]
+ },
+ "C": {
+  "cover": {
+   "kind": "cover_c",
+   "tag": [
+    82,
+    52
+   ],
+   "title": [
+    76,
+    136,
+    930,
+    300
+   ],
+   "sub": [
+    76,
+    366,
+    930,
+    76
+   ],
+   "photo": [
+    96,
+    448,
+    899,
+    281,
+    24
+   ],
+   "credit": [
+    96,
+    733,
+    899,
+    22
+   ],
+   "know": [
+    62,
+    806,
+    343,
+    420
+   ],
+   "swipe": [
+    69,
+    1251
+   ],
+   "title_color": "#111111",
+   "accent": "#D9B441",
+   "sub_color": "#111111",
+   "shadow": "none",
+   "credit_color": "#666666"
+  },
+  "bullets": {
+   "kind": "bullets_c",
+   "box": [
+    88,
+    138,
+    900,
+    512
+   ],
+   "head_w": 620,
+   "photo": [
+    152,
+    675,
+    776,
+    516,
+    0
+   ],
+   "photo2": true,
+   "credit": [
+    152,
+    1198,
+    776,
+    30
+   ],
+   "title_color": "#111111",
+   "accent": "#D9B441",
+   "body_color": "#111111",
+   "body_font": "anton",
+   "shadow": "none",
+   "credit_color": "#666666"
+  },
+  "two": {
+   "kind": "two",
+   "top": [
+    88,
+    140,
+    552,
+    460
+   ],
+   "bottom": [
+    446,
+    770,
+    556,
+    478
+   ],
+   "top_color": "#2E4FD6",
+   "bottom_color": "#D9B441",
+   "body_color": "#111111"
+  },
+  "next": {
+   "kind": "next_c",
+   "box": [
+    92,
+    140,
+    900,
+    540
+   ],
+   "title_color": "#111111",
+   "label_color": "#D9B441",
+   "body_color": "#111111",
+   "shadow": "none"
+  },
+  "recruit": {
+   "kind": "recruit",
+   "title": [
+    30,
+    28,
+    1000,
+    130
+   ],
+   "t1": [
+    62,
+    200,
+    735,
+    245
+   ],
+   "t2": [
+    62,
+    496,
+    690,
+    165
+   ],
+   "tag": [
+    578,
+    660
+   ]
+  }
+ },
+ "B": {
+  "cover": {
+   "kind": "cover_b",
+   "tag": [
+    50,
+    70
+   ],
+   "title": [
+    40,
+    120,
+    760,
+    260
+   ],
+   "kicker": [
+    82,
+    428
+   ],
+   "kicker_text": [
+    82,
+    520,
+    545,
+    545
+   ],
+   "photo": [
+    648,
+    708,
+    384,
+    504,
+    6
+   ],
+   "photo_rot": 4,
+   "photo_frame": [
+    630,
+    690,
+    420,
+    540
+   ],
+   "credit": [
+    630,
+    1250,
+    420,
+    36
+   ],
+   "swipe": [
+    181,
+    1109
+   ],
+   "watermark": true,
+   "title_color": "#FFFFFF",
+   "accent": "#F6D44B",
+   "shadow": "dark",
+   "body_color": "#25327A",
+   "credit_color": "#FFFFFF"
+  },
+  "bullets": {
+   "kind": "bullets",
+   "tag": [
+    50,
+    70
+   ],
+   "box": [
+    112,
+    240,
+    800,
+    990
+   ],
+   "head_w": 760,
+   "watermark": true,
+   "title_color": "#FFFFFF",
+   "accent": "#F6D44B",
+   "body_color": "#25327A",
+   "body_font": "archivo",
+   "shadow": "dark",
+   "justify": false
+  },
+  "stats": {
+   "kind": "stats",
+   "cards": [
+    [
+     75,
+     75,
+     415,
+     555
+    ],
+    [
+     590,
+     75,
+     415,
+     555
+    ],
+    [
+     75,
+     700,
+     415,
+     555
+    ],
+    [
+     590,
+     700,
+     415,
+     555
+    ]
+   ],
+   "box_h": 300,
+   "label_color": "#111111"
+  },
+  "matters": {
+   "kind": "bullets",
+   "tag": [
+    50,
+    70
+   ],
+   "box": [
+    100,
+    228,
+    890,
+    690
+   ],
+   "head_w": 880,
+   "watermark": true,
+   "sources": true,
+   "title_color": "#FFFFFF",
+   "accent": "#F6D44B",
+   "body_color": "#25327A",
+   "body_font": "archivo",
+   "shadow": "dark",
+   "justify": false
+  },
+  "recruit": {
+   "kind": "recruit",
+   "title": [
+    30,
+    28,
+    1000,
+    130
+   ],
+   "t1": [
+    62,
+    200,
+    735,
+    245
+   ],
+   "t2": [
+    62,
+    496,
+    690,
+    165
+   ],
+   "tag": [
+    578,
+    660
+   ]
+  }
+ }
+}
