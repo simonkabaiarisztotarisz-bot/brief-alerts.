@@ -1,32 +1,95 @@
-name: Brief breaking news alerts
+name: Breaking news alerts + Instagram posts
 
 on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'normal, check (tests your keys) or sample (sends a sample post to Discord, never posts it)'
+        required: false
+        default: 'normal'
+      url:
+        description: 'Optional: an article link to turn into an Instagram draft right now'
+        required: false
+        default: ''
+
+permissions:
+  contents: write   # lets the bot put the slide pictures on the ig-media branch so Instagram can download them
+
+concurrency:
+  group: breaking-alerts
+  cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Restore memory of past alerts
+          node-version: 22
+
+      - name: Load memory of past alerts and drafts
         uses: actions/cache/restore@v4
         with:
           path: breaking-state.json
           key: breaking-state-${{ github.run_id }}
           restore-keys: breaking-state-
+
       - name: Check the news
         run: node breaking-alerts.js --once
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      - name: Save memory of past alerts
+          POST_MIN_SCORE: ${{ vars.POST_MIN_SCORE }}
+
+      - name: Anything to make for Instagram?
+        id: need
+        run: node insta/post-maker.js --needs-render >> "$GITHUB_OUTPUT"
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MODE: ${{ inputs.mode }}
+          MANUAL_URL: ${{ inputs.url }}
+          MAX_POSTS_PER_DAY: ${{ vars.MAX_POSTS_PER_DAY }}
+          POST_HOURS: ${{ vars.POST_HOURS }}
+          TREND_CHECK_HOURS: ${{ vars.TREND_CHECK_HOURS }}
+          USE_TRENDS: ${{ vars.USE_TRENDS }}
+
+      - name: Install the slide maker
+        if: steps.need.outputs.render == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Instagram posts
+        run: node insta/post-maker.js
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODE: ${{ inputs.mode }}
+          MANUAL_URL: ${{ inputs.url }}
+          DISCORD_APPROVER_IDS: ${{ vars.DISCORD_APPROVER_IDS }}
+          MAX_POSTS_PER_DAY: ${{ vars.MAX_POSTS_PER_DAY }}
+          MIN_HOURS_BETWEEN_POSTS: ${{ vars.MIN_HOURS_BETWEEN_POSTS }}
+          POST_HOURS: ${{ vars.POST_HOURS }}
+          MAX_DRAFTS_PER_DAY: ${{ vars.MAX_DRAFTS_PER_DAY }}
+          DRAFT_EXPIRE_HOURS: ${{ vars.DRAFT_EXPIRE_HOURS }}
+          USE_ARTICLE_PHOTOS: ${{ vars.USE_ARTICLE_PHOTOS }}
+          AUTO_POST: ${{ vars.AUTO_POST }}
+          AI_LABEL: ${{ vars.AI_LABEL }}
+          VIRAL_MIN_SCORE: ${{ vars.VIRAL_MIN_SCORE }}
+          TREND_MIN_TRAFFIC: ${{ vars.TREND_MIN_TRAFFIC }}
+          TREND_CHECK_HOURS: ${{ vars.TREND_CHECK_HOURS }}
+          USE_TRENDS: ${{ vars.USE_TRENDS }}
+
+      - name: Save memory
         if: always()
         uses: actions/cache/save@v4
         with:
