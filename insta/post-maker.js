@@ -22,7 +22,7 @@
 //    IG_USER_ID             found automatically if left empty
 //    DISCORD_APPROVER_IDS   only these Discord user IDs can approve (comma list)
 //    MAX_POSTS_PER_DAY (2) MIN_HOURS_BETWEEN_POSTS (3) POST_HOURS (7-22)
-//    POST_MIN_SCORE (7) VIRAL_MIN_SCORE (7) TREND_MIN_TRAFFIC (20000) TREND_CHECK_HOURS (2)
+//    POST_MIN_SCORE (7) VIRAL_MIN_SCORE (7) TREND_MIN_TRAFFIC (200) TREND_CHECK_HOURS (2)
 //    USE_TRENDS (true) MAX_DRAFTS_PER_DAY (4)
 //    DRAFT_EXPIRE_HOURS (12) USE_ARTICLE_PHOTOS (true) AUTO_POST (false) AI_LABEL (false)
 //
@@ -67,7 +67,7 @@ const CFG = {
   expireHours: num(process.env.DRAFT_EXPIRE_HOURS, 12),
   storyMaxAgeHours: num(process.env.STORY_MAX_AGE_HOURS, 6),
   viralMin: num(process.env.VIRAL_MIN_SCORE, 7),
-  trendMinTraffic: num(process.env.TREND_MIN_TRAFFIC, 20000),
+  trendMinTraffic: num(process.env.TREND_MIN_TRAFFIC, 200), // Google's feed shows early counts like 200+, 500+, 1000+
   scoutEveryHours: num(process.env.TREND_CHECK_HOURS, 2),
   useTrends: bool(process.env.USE_TRENDS, true),
   usePhotos: bool(process.env.USE_ARTICLE_PHOTOS, true),
@@ -136,7 +136,8 @@ async function scoutTrends(I, state) {
   I.lastScout = Date.now();
   const trends = await getTrends(state);
   const used = new Set(I.drafts.filter(d => Date.now() - d.createdAt < 3 * 24 * HOUR).flatMap(d => (d.trending || [])).map(t => String(t).toLowerCase()));
-  const cands = (trends.google || []).filter(t => t.news.length && t.traffic >= CFG.trendMinTraffic && Date.now() - t.started < 24 * HOUR && !used.has(t.term.toLowerCase())).slice(0, 20);
+  const cands = (trends.google || []).filter(t => t.news.length && t.traffic >= CFG.trendMinTraffic && Date.now() - t.started < 24 * HOUR && !used.has(t.term.toLowerCase()))
+    .sort((a, b) => b.traffic - a.traffic || b.started - a.started).slice(0, 20);
   if (!cands.length) { log('trend check: nothing big enough right now'); return null; }
   const list = cands.map((t, i) => `${i + 1}. "${t.term}" (${fmtTraffic(t.traffic)} searches) — news: ${t.news.slice(0, 3).map(n => `${n.title} [${n.source}]`).join(' | ')}`).join('\n');
   const r = await groqJSON(CFG.groqKey, [

@@ -74,7 +74,7 @@ Repo → Settings → Secrets and variables → Actions → **Variables** tab �
 |---|---|---|
 | `POST_MIN_SCORE` | 7 | how big a breaking story has to be (1–10) to be considered for Instagram |
 | `VIRAL_MIN_SCORE` | 7 | how likely to go viral (1–10) a story has to be, unless it's trending on Google or huge news (9+) |
-| `TREND_MIN_TRAFFIC` | 20000 | how many Google searches a trend needs before the bot considers it |
+| `TREND_MIN_TRAFFIC` | 200 | how many Google searches a trend needs before the bot considers it (Google's feed shows early counts like 200+, 500+, 1000+) |
 | `TREND_CHECK_HOURS` | 2 | how often it checks Google Trends for a new story |
 | `USE_TRENDS` | true | false = only use breaking alerts, no Google Trends |
 | `MAX_POSTS_PER_DAY` | 2 | most posts in one day |

@@ -44,13 +44,21 @@ async function wikipediaMostRead() {
     .map(a => ({ term: (a.titles && a.titles.normalized) || String(a.title).replace(/_/g, ' '), views: Number(a.views) || 0 }));
 }
 
-// Both lists, saved in the state file for 30 minutes so we don't ask every 5 minutes
+// Both lists, saved in the state file. Google's feed only shows the ~10 newest trends,
+// so trends seen in the last 12 hours are kept too (newest 150).
 async function getTrends(state) {
   const c = state.trendsCache;
-  if (c && Date.now() - c.at < 30 * 60 * 1000) return c.data;
+  if (c && Date.now() - c.at < 10 * 60 * 1000) return c.data;
   const data = { google: [], wiki: [] };
   try { data.google = await googleTrends('US'); } catch (e) { log('Google Trends not available right now:', e.message); }
   try { data.wiki = await wikipediaMostRead(); } catch (e) { log('Wikipedia most-read not available right now:', e.message); }
+  const old = (c && c.data) || {};
+  const seen = new Set(data.google.map(t => t.term.toLowerCase()));
+  for (const t of old.google || []) {
+    if (!seen.has(t.term.toLowerCase()) && Date.now() - t.started < 12 * 3600 * 1000) { data.google.push(t); seen.add(t.term.toLowerCase()); }
+  }
+  data.google = data.google.slice(0, 150);
+  if (!data.wiki.length) data.wiki = old.wiki || [];
   state.trendsCache = { at: Date.now(), data };
   return data;
 }
