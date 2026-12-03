@@ -1,4 +1,4 @@
-// Posts a carousel to Instagram with the official API.
+// Posts a carousel to Instagram with the official API (and deletes a post when someone asks in Discord).
 // Works with both kinds of token Meta gives out:
 //   - Instagram tokens (start with "IG")  → graph.instagram.com
 //   - Facebook / system-user tokens (start with "EAA", from "API setup with Unified login") → graph.facebook.com
@@ -12,7 +12,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function ig(method, route, params, token) {
   const url = new URL(`https://${hostFor(token)}/${VER}${route}`);
   const opts = { method, signal: AbortSignal.timeout(90000) };
-  if (method === 'GET') {
+  if (method === 'GET' || method === 'DELETE') {
     for (const [k, v] of Object.entries(params || {})) url.searchParams.set(k, v);
     url.searchParams.set('access_token', token);
   } else {
@@ -69,4 +69,42 @@ async function publishCarousel({ token, userId, imageUrls, caption, aiLabel = fa
   return { id: pub.id, permalink };
 }
 
-module.exports = { publishCarousel, whoAmI };
+// Deletes a post for good (a whole carousel, a photo or a reel).
+// Instagram only allows this with a Facebook-login token (graph.facebook.com) that has the instagram_manage_contents permission.
+async function deleteMedia({ token, mediaId }) {
+  const d = await ig('DELETE', `/${mediaId}`, {}, token);
+  if (d && d.success === false) throw new Error('Instagram: the post was not deleted');
+  return d;
+}
+
+// Finds one of the account's posts by the code in its link (instagram.com/p/<code>/)
+async function findMediaByCode({ token, userId, code }) {
+  if (!userId) userId = (await whoAmI(token)).user_id;
+  let after = '';
+  for (let page = 0; page < 5; page++) {
+    const d = await ig('GET', `/${userId}/media`, { fields: 'id,permalink', limit: '50', ...(after ? { after } : {}) }, token);
+    const hit = (d.data || []).find(x => (x.permalink || '').includes('/' + code));
+    if (hit) return hit;
+    after = d.paging && d.paging.next && d.paging.cursors ? d.paging.cursors.after : '';
+    if (!after) break;
+  }
+  return null;
+}
+
+// Can this token delete posts? { ok: true/false, granted: [...] } or { ok: null, why } if it couldn't tell
+async function deletePermission(token) {
+  if (hostFor(token) === 'graph.instagram.com') return { ok: false, why: "tokens that start with IG can't delete posts, only Facebook-login tokens can" };
+  try {
+    const d = await ig('GET', '/me/permissions', {}, token);
+    const granted = (d.data || []).filter(p => p.status === 'granted').map(p => p.permission);
+    return { ok: granted.includes('instagram_manage_contents'), granted };
+  } catch (e) {
+    try {
+      const t = await ig('GET', '/debug_token', { input_token: token }, token);
+      const granted = (t.data && t.data.scopes) || [];
+      return { ok: granted.includes('instagram_manage_contents'), granted };
+    } catch (_) { return { ok: null, why: e.message }; }
+  }
+}
+
+module.exports = { publishCarousel, whoAmI, deleteMedia, findMediaByCode, deletePermission };

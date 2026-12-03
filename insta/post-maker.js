@@ -12,6 +12,7 @@
 //    5. sends a preview to your Discord channel with ✅ and ❌ under it
 //  Tap ✅ and the next run posts it to Instagram. Tap ❌ to skip it.
 //  Reply to the preview to change it: say what to fix and the AI redoes it, or swap words yourself ("old" -> "new").
+//  Reply "delete" to a posted one (or send "delete" + its Instagram link) to take it down after a 🗑️ confirm.
 //  Max 2 posts a day, at least 3 hours apart, only between 7 AM and 10:59 PM.
 //
 //  Settings (GitHub secrets / environment variables — never paste keys in here):
@@ -45,7 +46,7 @@ const { writePost, editPost, buildCaption, groqJSON } = require('./writer');
 const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
-const { publishCarousel, whoAmI } = require('./instagram');
+const { publishCarousel, whoAmI, deleteMedia, findMediaByCode, deletePermission } = require('./instagram');
 const { renderPost, canRender, TEMPLATES } = require('./render');
 
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
@@ -97,7 +98,7 @@ function loadState() { try { return JSON.parse(fs.readFileSync(CFG.stateFile, 'u
 function saveState(s) { try { fs.writeFileSync(CFG.stateFile, JSON.stringify(s)); } catch (e) { log('could not save state:', e.message); } }
 function insta(s) {
   s.insta = s.insta || {};
-  for (const k of ['queue', 'drafts', 'posted']) if (!Array.isArray(s.insta[k])) s.insta[k] = [];
+  for (const k of ['queue', 'drafts', 'posted', 'deletes']) if (!Array.isArray(s.insta[k])) s.insta[k] = [];
   return s.insta;
 }
 function prune(I) {
@@ -105,6 +106,7 @@ function prune(I) {
   I.queue = I.queue.filter(q => now - q.ts < 24 * HOUR);
   I.drafts = I.drafts.filter(d => now - d.createdAt < 7 * 24 * HOUR);
   I.posted = I.posted.filter(p => now - p.at < 30 * 24 * HOUR);
+  I.deletes = I.deletes.filter(x => now - x.at < 7 * 24 * HOUR);
   // the slide text and article text are only kept while a draft can still be changed
   for (const d of I.drafts) if (d.status !== 'pending' && d.status !== 'approved') { delete d.copy; delete d.src; }
 }
@@ -112,12 +114,13 @@ function prune(I) {
 const dayKey = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: CFG.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
 const hourNow = () => Number(new Intl.DateTimeFormat('en-US', { timeZone: CFG.tz, hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
 const timeET = (t) => new Date(t).toLocaleTimeString('en-US', { timeZone: CFG.tz, hour: 'numeric', minute: '2-digit' });
-const postsToday = (I) => I.posted.filter(p => dayKey(p.at) === dayKey()).length;
+const livePosts = (I) => I.posted.filter(p => !p.deleted); // a deleted post doesn't count toward the limits
+const postsToday = (I) => livePosts(I).filter(p => dayKey(p.at) === dayKey()).length;
 const draftsToday = (I) => I.drafts.filter(d => !d.sample && dayKey(d.createdAt) === dayKey()).length;
-const lastPostAt = (I) => Math.max(0, ...I.posted.map(p => p.at));
+const lastPostAt = (I) => Math.max(0, ...livePosts(I).map(p => p.at));
 
 function nextTemplate(I) {
-  const last = [...I.posted].sort((a, b) => b.at - a.at)[0];
+  const last = [...livePosts(I)].sort((a, b) => b.at - a.at)[0];
   const base = last ? TEMPLATES.indexOf(last.template) : -1;
   const waiting = I.drafts.filter(d => !d.sample && (d.status === 'pending' || d.status === 'approved')).length;
   return TEMPLATES[(base + 1 + waiting) % TEMPLATES.length];
@@ -237,7 +240,7 @@ async function sendPreview(dc, I, d, sample) {
 }
 
 // ── approvals ─────────────────────────────────────────────────────
-async function reply(dc, d, text) { try { await dc.reply(CFG.channel, d.msgId, text); } catch (e) { log('could not reply in Discord:', e.message); } }
+async function reply(dc, d, text) { try { return await dc.reply(CFG.channel, d.msgId, text); } catch (e) { log('could not reply in Discord:', e.message); return null; } }
 
 async function checkReactions(dc, I, botId) {
   const counts = (users) => (users || []).filter(u => u.id !== botId && !u.bot && (!CFG.approvers.length || CFG.approvers.includes(u.id)));
@@ -282,35 +285,112 @@ async function downloadSlides(dc, msgId, dir, prefix) {
   return files;
 }
 
-// ── changes asked for in Discord (a reply to a draft) ─────────────
+// ── what people ask for in the Discord channel ───────────────────
+//  a reply to a draft changes it, "delete" takes a posted one down (after a 🗑️ confirm)
 const EDIT_HELP = [
   '✏️ **Changing a draft before it posts.** Reply to the draft message with one of these:',
   '• Say what to fix in plain words, like "take out the Moon part" or "make the title shorter". The AI redoes the post, using only facts from the articles.',
   '• Change words yourself: "old words" -> "new words" (one change per line). Works on the slides and the caption.',
   '• Write the whole caption yourself: caption: your caption here',
   'The new version shows up here within about 5 minutes. React ✅ on the new version to post it.',
+  '🗑️ Already posted and needs to come down? Reply "delete" to the "Posted on Instagram" message, or send "delete" with the post\'s Instagram link.',
 ].join('\n');
 const isOpen = (d) => !d.sample && (d.status === 'pending' || d.status === 'approved') && !!d.msgId;
 const big = (id) => { try { return BigInt(id || 0); } catch (_) { return 0n; } }; // Discord IDs are big numbers
 
-// replies to open drafts that haven't been handled yet, oldest first
-async function newReplies(dc, I) {
-  const open = I.drafts.filter(isOpen);
-  if (!open.length) return [];
-  const byMsg = new Map();
-  for (const d of open) for (const id of [d.msgId, ...(d.oldMsgIds || [])]) byMsg.set(id, d);
-  let after = open.map(d => d.seen || d.msgId).sort((a, b) => (big(a) < big(b) ? -1 : 1))[0];
-  const out = [];
-  for (let page = 0; page < 5; page++) {
-    const batch = await dc.messages(CFG.channel || I.channel, after) || [];
-    for (const m of batch) {
-      const d = m.message_reference && byMsg.get(m.message_reference.message_id);
-      if (d && !(m.author && m.author.bot) && big(m.id) > big(d.seen || d.msgId)) out.push({ d, m });
-    }
-    if (batch.length < 100) break;
-    after = batch.map(m => m.id).sort((a, b) => (big(a) < big(b) ? 1 : -1))[0];
+const byId = (a, b) => (big(a) < big(b) ? -1 : big(a) > big(b) ? 1 : 0);
+const cleanText = (s) => String(s || '').replace(/<@[!&]?\d+>/g, '').trim(); // without @mentions
+const IG_LINK = /instagram\.com\/(?:[\w.]+\/)?(?:p|reels?|tv)\/([\w-]+)/i;
+const answerTo = (dc, m, t) => dc.send(CFG.channel, { content: t.slice(0, 1900), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } })
+  .catch(e => log('could not answer in Discord:', e.message));
+// the draft a message belongs to: its preview (any version) or its "Posted on Instagram" message
+const draftFor = (I, msgId) => msgId ? I.drafts.find(d => d.msgId === msgId || d.postedMsgId === msgId || (d.oldMsgIds || []).includes(msgId)) : null;
+
+// what people wrote in the channel since the last look, oldest first (bots left out)
+async function newMessages(dc, I) {
+  const ch = CFG.channel || I.channel;
+  let after = I.cursor;
+  if (!after) {
+    // first look: start at the oldest draft that can still change, or else at the newest message
+    after = I.drafts.filter(isOpen).map(d => d.seen || d.msgId).sort(byId)[0];
+    if (!after) return { list: [], cursor: ((await dc.messages(ch)) || []).map(m => m.id).sort(byId).pop() || null };
   }
-  return out.sort((a, b) => (big(a.m.id) < big(b.m.id) ? -1 : 1));
+  const all = [];
+  for (let page = 0; page < 5; page++) {
+    const batch = ((await dc.messages(ch, after)) || []).sort((a, b) => byId(a.id, b.id));
+    if (!batch.length) break;
+    all.push(...batch);
+    after = batch[batch.length - 1].id;
+    if (batch.length < 100) break;
+  }
+  return { list: all.filter(m => !(m.author && m.author.bot)), cursor: after };
+}
+
+// "delete" / "delete this post" / "take it down" as a reply, or "delete" + an Instagram link anywhere
+function deleteAsk(text) {
+  const link = text.match(IG_LINK);
+  if (link && /\b(delete|remove|take\s+(it\s+)?down)\b/i.test(text)) return { code: link[1] };
+  if (/^\W*(please\s+)?(delete|remove|take\s+(it\s+|this\s+|this one\s+)?down)(\s+(it|this|that|this one|this post|that post|the post|post|from (insta(gram)?|ig)|now|please))*\W*$/i.test(text)) return { bare: true };
+  return null;
+}
+
+// a post the bot made, or else any post on the account with that link code
+async function findPost(I, code) {
+  const mine = I.posted.find(p => p.mediaId && (p.permalink || '').includes('/' + code));
+  if (mine) return mine;
+  const hit = await findMediaByCode({ token: CFG.igToken, userId: CFG.igUser, code });
+  return hit ? { mediaId: hit.id, permalink: hit.permalink } : null;
+}
+
+async function askDelete(dc, I, m, d, ask) {
+  if (CFG.approvers.length && !CFG.approvers.includes(m.author.id)) return 'done';
+  // a draft that isn't posted yet just gets skipped (same as ❌)
+  if (ask.bare && d && isOpen(d)) { d.status = 'skipped'; await answerTo(dc, m, "👍 Skipped. This one won't be posted."); return 'done'; }
+  let target = null;
+  if (ask.code) target = await findPost(I, ask.code);
+  else if (d && d.status === 'posted') target = I.posted.find(p => p.id === d.id && p.mediaId) || null;
+  if (!target && m.referenced_message) {
+    const code = (String(m.referenced_message.content || '').match(IG_LINK) || [])[1];
+    if (code) target = await findPost(I, code);
+  }
+  if (!target) { await answerTo(dc, m, 'I couldn\'t tell which post to delete. Reply "delete" to the bot\'s "Posted on Instagram" message, or send "delete" with the post\'s Instagram link.'); return 'done'; }
+  if (target.deleted || I.deletes.some(x => x.mediaId === target.mediaId && x.status === 'deleted')) { await answerTo(dc, m, 'That post is already deleted.'); return 'done'; }
+  const who = (m.author && (m.author.global_name || m.author.username)) || 'someone';
+  const msg = await dc.send(CFG.channel, {
+    content: `⚠️ **Delete this post from Instagram for good?** ${target.permalink || ''}\nReact 🗑️ on this message to confirm. If nobody does within 2 hours, the post stays up.`,
+    message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] },
+  });
+  await dc.react(CFG.channel, msg.id, '🗑️');
+  I.deletes.push({ ask: msg.id, mediaId: target.mediaId, permalink: target.permalink || '', by: who, at: Date.now(), status: 'waiting' });
+  log(`${who} asked to delete ${target.permalink || target.mediaId}`);
+  return 'done';
+}
+
+// deletes the posts whose 🗑️ confirm got a tap
+async function checkDeletes(dc, I, botId) {
+  for (const x of I.deletes.filter(x => x.status === 'waiting')) {
+    const say = (t) => dc.send(CFG.channel, { content: t.slice(0, 1900), message_reference: { message_id: x.ask, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }).catch(e => log('could not answer in Discord:', e.message));
+    let users;
+    try { users = ((await dc.reactors(CFG.channel, x.ask, '🗑️')) || []).filter(u => u.id !== botId && !u.bot && (!CFG.approvers.length || CFG.approvers.includes(u.id))); }
+    catch (e) { if (/ 404 /.test(e.message)) x.status = 'cancelled'; else log('could not read the delete confirm:', e.message); continue; }
+    if (!users.length) {
+      if (Date.now() - x.at > 2 * HOUR) { x.status = 'expired'; await say('⌛ Nobody confirmed, so the post stays up.'); }
+      continue;
+    }
+    try {
+      await deleteMedia({ token: CFG.igToken, mediaId: x.mediaId });
+      x.status = 'deleted'; x.deletedAt = Date.now(); x.confirmedBy = users[0].username;
+      const p = I.posted.find(p => p.mediaId === x.mediaId);
+      if (p) p.deleted = Date.now();
+      await say(`🗑️ Deleted from Instagram (confirmed by ${users[0].username}).`);
+      log('DELETED:', x.permalink || x.mediaId);
+    } catch (e) {
+      x.status = 'failed'; x.error = e.message;
+      const perm = /permission|not supported|unsupported|code (3|10|100|200)\)/i.test(e.message);
+      await say(`⚠️ Couldn't delete it: ${e.message}\n` + (perm ? "The Instagram token isn't allowed to delete posts yet (it needs the instagram_manage_contents permission, see the README). For now, delete it in the Instagram app." : 'You can delete it in the Instagram app.'));
+      log('could not delete:', e.message);
+    }
+  }
 }
 
 // "old words" -> "new words": finds them even when some words are highlighted with *stars* or the case differs
@@ -339,10 +419,9 @@ function swapInCopy(copy, a, b) {
 
 // returns 'done', or 'later' when the change needs the slide maker and it isn't installed in this run
 async function handleEdit(dc, I, d, m, renderOk) {
-  const text = String(m.content || '').replace(/<@[!&]?\d+>/g, '').trim(); // without @mentions
+  const text = cleanText(m.content);
   const who = (m.author && (m.author.global_name || m.author.username)) || 'someone';
-  const answer = (t) => dc.send(CFG.channel, { content: t.slice(0, 1900), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } })
-    .catch(e => log('could not answer in Discord:', e.message));
+  const answer = (t) => answerTo(dc, m, t);
   if (CFG.approvers.length && !CFG.approvers.includes(m.author.id)) return 'done';
   if (!text) { await answer("I couldn't read that reply. Keep the @ mention on when you reply (it's on by default), or turn on Message Content Intent for the bot (see the README)."); return 'done'; }
   if (/^\W*(help|commands?|\?)\W*$/i.test(text)) { await answer(EDIT_HELP); return 'done'; }
@@ -430,26 +509,39 @@ async function handleEdit(dc, I, d, m, renderOk) {
   return 'done';
 }
 
-async function checkEdits(dc, I) {
-  let list;
-  try { list = await newReplies(dc, I); } catch (e) { log('could not read replies:', e.message); return; }
-  const renderOk = canRender();
-  for (const { d, m } of list) {
-    if (!isOpen(d)) continue;
-    let r = 'done';
-    try { r = await handleEdit(dc, I, d, m, renderOk); } catch (e) {
-      log('could not make a change:', e.message);
-      await dc.send(CFG.channel, { content: `⚠️ Couldn't make that change: ${e.message}`.slice(0, 1900), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }).catch(() => {});
-    }
-    if (r === 'later') { log('a change needs the slide maker, so it waits for the next run'); break; }
-    d.seen = m.id;
-  }
+async function handleMessage(dc, I, m, renderOk) {
+  const ref = m.message_reference && m.message_reference.message_id;
+  const d = draftFor(I, ref);
+  const ask = deleteAsk(cleanText(m.content));
+  const toBot = d || (m.referenced_message && m.referenced_message.author && m.referenced_message.author.bot);
+  if (ask && (ask.code || toBot)) return askDelete(dc, I, m, d, ask); // "delete" replies to people's messages are just chat
+  if (d && isOpen(d)) return handleEdit(dc, I, d, m, renderOk);
+  return 'done';
 }
 
-// for --needs-render: is someone waiting for a change?
+async function checkChannel(dc, I) {
+  let res;
+  try { res = await newMessages(dc, I); } catch (e) { log('could not read the channel:', e.message); return; }
+  const renderOk = canRender();
+  for (const m of res.list) {
+    let r = 'done';
+    try { r = await handleMessage(dc, I, m, renderOk); } catch (e) {
+      log('could not handle a message:', e.message);
+      await answerTo(dc, m, `⚠️ Something went wrong: ${e.message}`);
+    }
+    if (r === 'later') { log('a change needs the slide maker, so it waits for the next run'); return; } // starts here next time
+    I.cursor = m.id;
+  }
+  if (res.cursor && byId(res.cursor, I.cursor) > 0) I.cursor = res.cursor;
+}
+
+// for --needs-render: is someone waiting for a change to a draft?
 async function editsWaiting(I) {
   if (!CFG.botToken || !(CFG.channel || I.channel) || !I.drafts.some(isOpen)) return false;
-  try { return (await newReplies(discord(CFG.botToken), I)).length > 0; } catch (_) { return false; }
+  try {
+    const { list } = await newMessages(discord(CFG.botToken), I);
+    return list.some(m => { const d = draftFor(I, m.message_reference && m.message_reference.message_id); return d && isOpen(d) && !deleteAsk(cleanText(m.content)); });
+  } catch (_) { return false; }
 }
 
 // ── hosting the pictures so Instagram can download them ───────────
@@ -498,7 +590,8 @@ async function publishApproved(dc, I) {
       const res = await publishCarousel({ token: CFG.igToken, userId: CFG.igUser, imageUrls: urls, caption: d.caption, aiLabel: CFG.aiLabel });
       d.status = 'posted'; d.postedAt = Date.now(); d.permalink = res.permalink;
       I.posted.push({ id: d.id, template: d.template, at: Date.now(), permalink: res.permalink, mediaId: res.id });
-      await reply(dc, d, `✅ Posted on Instagram${res.permalink ? ': ' + res.permalink : '!'}\nAdd music from the Instagram app if you want (the API can't add songs).`);
+      const done = await reply(dc, d, `✅ Posted on Instagram${res.permalink ? ': ' + res.permalink : '!'}\nAdd music from the Instagram app if you want (the API can't add songs).\nNeed it gone? Reply "delete" to this message.`);
+      if (done) d.postedMsgId = done.id;
       log('POSTED:', res.permalink || res.id);
       return; // one post per run
     } catch (e) {
@@ -539,7 +632,13 @@ async function runCheck() {
     else try { const ch = await dc.channel(CFG.channel); ok(`Bot can see #${ch.name}`); } catch (e) { bad("Bot can't see that channel. Invite it to the server and check the channel ID. " + e.message); }
   }
   if (!CFG.igToken) bad('IG_ACCESS_TOKEN is missing');
-  else try { const me = await whoAmI(CFG.igToken); ok(`Instagram token works (@${me.username}, id ${me.user_id})`); } catch (e) { bad('Instagram token problem: ' + e.message); }
+  else try {
+    const me = await whoAmI(CFG.igToken); ok(`Instagram token works (@${me.username}, id ${me.user_id})`);
+    const del = await deletePermission(CFG.igToken);
+    if (del.ok) ok('Bot can delete posts when you ask it to');
+    else if (del.ok === false) warn("Bot can't delete posts yet: the Instagram token is missing the instagram_manage_contents permission" + (del.why ? ` (${del.why})` : '') + (del.granted ? `. It has: ${del.granted.join(', ') || 'nothing listed'}` : ''));
+    else warn("Couldn't check if the bot can delete posts: " + del.why);
+  } catch (e) { bad('Instagram token problem: ' + e.message); }
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo) warn('Not running in GitHub Actions, so the picture upload can only be tested there');
   else {
@@ -587,7 +686,8 @@ async function main() {
     const me = await dc.me();
     I.channel = CFG.channel; // lets the quick "anything to make?" step look for replies
 
-    await checkEdits(dc, I); // changes asked for in Discord go first, so a ✅ always counts for the newest version
+    await checkChannel(dc, I); // changes asked for in Discord go first, so a ✅ always counts for the newest version
+    await checkDeletes(dc, I, me.id);
     await checkReactions(dc, I, me.id);
     if (I.drafts.some(d => d.status === 'approved')) {
       if (CFG.igToken) await publishApproved(dc, I);
