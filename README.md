@@ -63,7 +63,8 @@ The "Refresh Instagram token" workflow then renews the token on the 1st and 15th
 Go to the **Actions** tab → **Breaking news alerts + Instagram posts** → **Run workflow**:
 - **mode = check**: posts a checklist in your Discord channel showing which keys work.
 - **mode = sample**: sends a sample post (the Ghana malaria story) to Discord. Tap ✅ to test approvals. A sample never gets posted.
-- **url = any article link**: makes a real draft from that article right away. Good for testing, or for posting a story the bot didn't pick.
+- **mode = trend**: the bot looks for a trending story right now (instead of waiting for its 2-hour check) and sends you a draft if one fits. This is the real thing: the bot picks the story and writes it.
+- **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick.
 
 ---
 

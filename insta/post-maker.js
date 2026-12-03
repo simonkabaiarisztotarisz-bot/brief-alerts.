@@ -30,6 +30,7 @@
 //    node insta/post-maker.js                 normal run (after the alerts check)
 //    node insta/post-maker.js --check         tests your keys and says what's missing
 //    node insta/post-maker.js --sample        sends a sample post to Discord (never posts)
+//    MODE=trend node insta/post-maker.js      looks for a trending story right now (skips the 2-hour wait)
 //    node insta/post-maker.js --url <link>    makes a draft from any article
 //    node insta/post-maker.js --url <link> --dry   same, but only saves the slides to ./out
 // ══════════════════════════════════════════════════════════════════════
@@ -132,13 +133,14 @@ function pickStory(I, trends) {
 const scoutDue = (I) => CFG.useTrends && Date.now() - (I.lastScout || 0) >= CFG.scoutEveryHours * HOUR && hourNow() >= H0 && hourNow() <= H1;
 
 // Looks at what's trending on Google right now and asks the AI which one would make a great Brief post
+let scoutNote = '';
 async function scoutTrends(I, state) {
   I.lastScout = Date.now();
   const trends = await getTrends(state);
   const used = new Set(I.drafts.filter(d => Date.now() - d.createdAt < 3 * 24 * HOUR).flatMap(d => (d.trending || [])).map(t => String(t).toLowerCase()));
   const cands = (trends.google || []).filter(t => t.news.length && t.traffic >= CFG.trendMinTraffic && Date.now() - t.started < 24 * HOUR && !used.has(t.term.toLowerCase()))
     .sort((a, b) => b.traffic - a.traffic || b.started - a.started).slice(0, 20);
-  if (!cands.length) { log('trend check: nothing big enough right now'); return null; }
+  if (!cands.length) { scoutNote = 'nothing on Google Trends is big enough right now'; log('trend check: ' + scoutNote); return null; }
   const list = cands.map((t, i) => `${i + 1}. "${t.term}" (${fmtTraffic(t.traffic)} searches) — news: ${t.news.slice(0, 3).map(n => `${n.title} [${n.source}]`).join(' | ')}`).join('\n');
   const r = await groqJSON(CFG.groqKey, [
     { role: 'system', content: 'You pick stories for Brief (@brief_world_news), a news Instagram account for teens that wants posts to go viral. Return JSON only.' },
@@ -148,7 +150,7 @@ async function scoutTrends(I, state) {
     .map(x => ({ ...x, t: cands[Number(x.n) - 1] }))
     .filter(x => x.t && x.fit === true && Number(x.viral) >= CFG.viralMin && Number(x.importance) >= 4)
     .sort((a, b) => (b.viral * 10 + b.importance * 3 + Math.log10(b.t.traffic)) - (a.viral * 10 + a.importance * 3 + Math.log10(a.t.traffic)));
-  if (!picks.length) { log('trend check: nothing that fits Brief and could go viral right now'); return null; }
+  if (!picks.length) { scoutNote = 'nothing trending right now fits Brief and could go viral'; log('trend check: ' + scoutNote); return null; }
   const p = picks[0];
   log(`trend check picked "${p.t.term}" (${fmtTraffic(p.t.traffic)} searches, viral ${p.viral}/10)`);
   const story = {
@@ -367,7 +369,7 @@ async function main() {
 
   // Used by the GitHub workflow to decide whether to install the slide maker this run
   if (ARGS.has('--needs-render')) {
-    const waiting = freshQueue(I).length > 0 || scoutDue(I);
+    const waiting = freshQueue(I).length > 0 || scoutDue(I) || CFG.mode === 'trend';
     const yes = CFG.mode !== 'check' && (!!CFG.url || CFG.mode === 'sample' || (!!CFG.botToken && !!CFG.groqKey && waiting && !whyNotDraft(I)));
     console.log('render=' + (yes ? 'true' : 'false'));
     return;
@@ -421,8 +423,12 @@ async function main() {
       if (CFG.useTrends && freshQueue(I).length) { try { trends = await getTrends(state); } catch (_) {} }
       let story = pickStory(I, trends);
       const why = whyNotDraft(I);
-      if (!story && !why && CFG.groqKey && scoutDue(I)) {
-        try { story = await scoutTrends(I, state); } catch (e) { log('trend check failed:', e.message); }
+      // mode = trend (Run workflow button): look for a trending story right now instead of waiting for the 2-hour check
+      if (!story && !why && CFG.groqKey && (scoutDue(I) || CFG.mode === 'trend')) {
+        try { story = await scoutTrends(I, state); } catch (e) { scoutNote = 'the trend check failed (' + e.message + ')'; log('trend check failed:', e.message); }
+      }
+      if (CFG.mode === 'trend' && (!story || why)) {
+        await dc.send(CFG.channel, { content: `🔎 Looked for a story to post right now, but ${why || scoutNote || 'found nothing that fits'}.`, allowed_mentions: { parse: [] } }).catch(() => {});
       }
       if (story && why) log('Not making a new post:', why);
       else if (story && !CFG.groqKey) log('Not making a new post: GROQ_API_KEY is missing');
