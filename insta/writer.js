@@ -19,6 +19,7 @@ Use the exact words people are searching for (the trending keywords you are give
 STRICT RULES:
 - Use ONLY facts stated in the SOURCES. Never add facts, names, numbers or background from your own memory.
 - Every number you write must appear in the sources exactly (same number). Don't do math to make new numbers.
+- Stay on this story. Background is fine only when it helps explain this story; skip side topics the article mentions in passing (like a different mission, program or old record).
 - Say who claims something when it isn't confirmed ("police say", "officials said").
 - Crimes and violence: no graphic details; don't name a suspect unless the sources say police or prosecutors named them; never name a minor.
 - No opinions and no jokes about tragedies. Hype words are fine, false or exaggerated claims are not. Be fair to every side.
@@ -50,7 +51,7 @@ Return JSON with exactly these keys:
  "s2_title": "2-4 word title for the main facts slide, e.g. \\"The *Swap*\\"",
  "s2_sub": "one short line under it, max 10 words, e.g. \\"what came out of today's talks in *Abu Dhabi*\\"",
  "s2_points": ["3-4 bullet points on what happened, max 24 words each"],
- "stats": [{"value": "a number from the sources, max 8 characters, e.g. \\"1,000\\", \\"98.3%\\", \\"$165.05\\"", "label": "what the number means, max 10 words"}],
+ "stats": [{"value": "a number about this story from the sources, max 8 characters, e.g. \\"1,000\\", \\"98.3%\\", \\"$165.05\\"", "label": "what the number means, max 10 words, saying exactly what the sources say about it"}],
  "s4_title": "2-4 word title, e.g. \\"Why It *Matters*\\"",
  "s4_points": ["2-3 bullet points on why it matters or what it changes, max 24 words each"],
  "two": [{"title": "2-4 words", "text": "1-2 sentences, max 35 words"}, {"title": "...", "text": "..."}],
@@ -59,7 +60,7 @@ Return JSON with exactly these keys:
  "caption": "Instagram caption, see below",
  "hashtags": ["5 hashtags: 2 broad like #worldnews #news and 3 specific to this story"]
 }
-stats: exactly 4 items, or [] if the sources don't have 4 clear numbers.
+stats: exactly 4 numbers about this story itself (how many, how much, how far, how long). Each label must match what the sources say about that number (same names, same mission, same place). Never use numbers from side topics or background the article mentions in passing, and skip years unless the year itself is the news. If the sources don't have 4 numbers like that, return []. The post then skips the numbers slide, which is better than filler.
 two: two sides, two key people or groups, or "The good news" / "The catch". [] if it doesn't fit.
 next: 2-3 items, only if the sources say what happens next. unknown: only what the sources say is unclear, or obvious open questions.
 
@@ -148,12 +149,22 @@ async function writePost(key, story, sources, template) {
   const bad = badNumbers(allText(copy), ok);
   if (bad.length) problems.push(`These numbers are not in the sources: ${bad.join(', ')}. Remove them or use the exact numbers from the sources.`);
   const srcShort = sources.map((s, i) => `SOURCE ${i + 1}: ${s.outlet}\n${s.text.slice(0, Math.floor(8000 / sources.length))}`).join('\n\n');
+  let noStats = '';
   try {
     const review = await groqJSON(key, [
       { role: 'system', content: 'You are a careful fact-checker for a teen news account. Return JSON only.' },
-      { role: 'user', content: `SOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nCheck every statement in the post against the sources. List each statement that is wrong, not supported by the sources, misleading, unfair, or names someone the sources don't name. Ignore style. Return {"problems": ["short description", ...]} or {"problems": []} if everything checks out.` },
+      { role: 'user', content: `STORY: ${story.headline}\n\nSOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nCheck every statement in the post against the sources. List each statement that is wrong, not supported by the sources, misleading, unfair, or names someone the sources don't name. Ignore style.
+Then check each item in "stats": find the sentence in the sources with that number. A stat is bad if its label says something different from that sentence (a different name, mission, place or date), or if it is about a side topic or background instead of the story itself.
+Return {"problems": ["short description", ...], "bad_stats": ["the value of each bad stat"]}. Use [] for an empty list.` },
     ], { maxTokens: 1500, temperature: 0, effort: 'medium' });
     for (const p of (Array.isArray(review.problems) ? review.problems : []).slice(0, 8)) problems.push(str(p, 300));
+    // one wrong or off-topic number takes out the whole numbers slide (it needs 4 good ones)
+    const flagged = (Array.isArray(review.bad_stats) ? review.bad_stats : []).map(v => str(v && typeof v === 'object' ? v.value : v, 40)).filter(Boolean);
+    if (flagged.length && copy.stats.length) {
+      const hit = copy.stats.filter(s => flagged.some(f => f === s.value || [...numbersIn(f)].some(n => numbersIn(s.value).has(n)))).map(s => s.value);
+      noStats = `Left out the numbers slide: ${hit.length ? hit.join(', ') : 'some numbers'} ${hit.length === 1 ? "wasn't" : "weren't"} about this story or didn't match the article`;
+      copy.stats = [];
+    }
   } catch (e) { log('  fact check step failed: ' + e.message); }
 
   if (problems.length) {
@@ -164,6 +175,7 @@ async function writePost(key, story, sources, template) {
       { maxTokens: 2800, temperature: 0.2 }));
     } catch (e) { log('  could not fix: ' + e.message); }
   }
+  if (noStats) { copy.stats = []; problems.unshift(noStats); log('  ' + noStats); } // the fix step must not bring them back
   const stillBad = badNumbers(allText(copy), ok);
   copy = dropUnsupported(copy, ok, story);
   // the top trending search always goes in as a hashtag (Instagram allows 5)
