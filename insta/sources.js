@@ -47,10 +47,13 @@ const JUNK = /(cookie|subscribe|newsletter|sign up|sign in|log in|all rights res
 function paragraphs(html) {
   let body = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ').replace(/<(figcaption|nav|footer|aside|form)\b[\s\S]*?<\/\1>/gi, ' ');
+  const grab = (h) => [...new Set([...h.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map(m => clean(m[1])).filter(t => t.length >= 50 && !JUNK.test(t)))];
+  const all = grab(body);
   const art = body.match(/<article\b[\s\S]*?<\/article>/gi);
-  if (art) { const joined = art.join(' '); if (joined.length > 3000) body = joined; }
-  const ps = [...body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map(m => clean(m[1])).filter(t => t.length >= 50 && !JUNK.test(t));
-  return [...new Set(ps)];
+  const inArt = art ? grab(art.join(' ')) : [];
+  const len = (ps) => ps.join(' ').length;
+  // the <article> part has less clutter, but some sites (like NPR) have more than one, so only use it if it holds most of the text
+  return len(inArt) > 500 && len(inArt) >= 0.6 * len(all) ? inArt : all;
 }
 
 async function get(url, accept, ms = 15000) {
