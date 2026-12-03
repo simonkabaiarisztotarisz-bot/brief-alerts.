@@ -220,6 +220,10 @@ const plain = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toL
 const SKIP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'near', 'over', 'its', 'their', 'this', 'that', 'after', 'during', 'about']);
 // "File:Sea temperature anomaly 2015-10.png" -> "sea temperature anomaly": the same kind of picture, just another month
 const photoKey = (title) => plain(title).replace(/^file:/, '').replace(/\.[a-z0-9]+$/, '').replace(/[^\p{L}]+/gu, ' ').trim();
+// the words a photo's name (or tags) must have: "flooding" also finds "flood"
+const searchWords = (term) => [...new Set(plain(term).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !SKIP_WORDS.has(w)).map(w => (w.length > 5 ? w.replace(/(ing|ed|es|s)$/, '') : w)))];
+// maps, charts, satellite images and other pictures that aren't photos of the story
+const NOT_PHOTO = /\b(maps?|logo|flag|coat of arms|emblem|seal|diagram|chart|graph|icon|symbol|signature|locator|banknote|stamp|satellite|landsat|modis|sentinel|iss-?\d+|anomal(y|ies)|temperatures?|precipitation|rainfall|forecast|projection|simulation|render(ing)?|infographic|poster|screenshot|plot)\b/i;
 async function commonsPhotos(term, n = 2) {
   const u = new URL('https://commons.wikimedia.org/w/api.php');
   const q = { action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrsearch: `${term} filetype:bitmap`, gsrlimit: '15', prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280' };
@@ -229,8 +233,7 @@ async function commonsPhotos(term, n = 2) {
   const d = await r.json();
   // the file's name has to be about the search (at least half the words), not just its long description,
   // so a search for a flood doesn't bring back a random mountain photo
-  const stem = (w) => (w.length > 5 ? w.replace(/(ing|ed|es|s)$/, '') : w); // "flooding" also finds "flood"
-  const want = [...new Set(plain(term).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !SKIP_WORDS.has(w)).map(stem))];
+  const want = searchWords(term);
   const need = Math.max(1, Math.ceil(want.length / 2));
   const score = (pg) => want.filter(w => plain(pg.title).includes(w)).length;
   const out = [], keys = new Set();
@@ -239,7 +242,7 @@ async function commonsPhotos(term, n = 2) {
     const ii = (pg.imageinfo || [])[0];
     // real photos are JPEGs; PNGs on Commons are mostly maps, charts and computer images
     if (!ii || ii.mime !== 'image/jpeg' || ii.width < 900 || ii.height < 500) continue;
-    if (/\b(maps?|logo|flag|coat of arms|emblem|seal|diagram|chart|graph|icon|symbol|signature|locator|banknote|stamp|satellite|landsat|modis|sentinel|iss-?\d+|anomal(y|ies)|temperatures?|precipitation|rainfall|forecast|projection|simulation|render(ing)?|infographic|poster|screenshot|plot)\b/i.test(pg.title || '')) continue;
+    if (NOT_PHOTO.test(pg.title || '')) continue;
     const key = photoKey(pg.title);
     if (keys.has(key)) continue;
     const meta = ii.extmetadata || {};
@@ -253,4 +256,32 @@ async function commonsPhotos(term, n = 2) {
   return out;
 }
 
-module.exports = { readArticle, gatherSources, fetchImage, clean, articleImages, parseSrcset, imageSize, outletName, commonsPhotos };
+// Free-to-use photos from Openverse (Flickr and other open photo collections). Only licenses that allow reuse
+// with a credit (CC BY, CC BY-SA, CC0, public domain), and only photos whose title or tags match the search.
+const SOURCE_NAMES = { flickr: 'Flickr', wikimedia: 'Wikimedia Commons', stocksnap: 'StockSnap', rawpixel: 'rawpixel', nappy: 'nappy' };
+async function openversePhotos(term, n = 2) {
+  const u = new URL('https://api.openverse.org/v1/images/');
+  const q = { q: term, license_type: 'commercial,modification', page_size: '20', mature: 'false' };
+  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+  const r = await fetch(u, { headers: { 'User-Agent': 'BriefNewsBot/1.0 (https://www.instagram.com/brief_world_news/)', Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('Openverse said ' + r.status);
+  const d = await r.json();
+  const want = searchWords(term);
+  const need = Math.max(1, Math.ceil(want.length / 2));
+  const out = [], keys = new Set();
+  for (const it of (d && d.results) || []) {
+    const words = plain([it.title, ...(it.tags || []).map(t => t && t.name)].join(' '));
+    if (!it.url || want.filter(w => words.includes(w)).length < need) continue;
+    if ((it.filetype && !/^jpe?g$/i.test(it.filetype)) || (it.width && it.width < 900) || (it.height && it.height < 500)) continue;
+    if (NOT_PHOTO.test(it.title || '')) continue;
+    const key = photoKey(it.title || it.id);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    const license = it.license === 'cc0' ? 'CC0' : it.license === 'pdm' ? 'public domain' : `CC ${String(it.license || '').toUpperCase()} ${it.license_version || ''}`.trim();
+    out.push({ url: it.url, credit: SOURCE_NAMES[it.source] || SOURCE_NAMES[it.provider] || 'Openverse', attribution: `${clean(it.creator || '').slice(0, 60) || 'Unknown author'} (${license})`, key });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
+module.exports = { readArticle, gatherSources, fetchImage, clean, articleImages, parseSrcset, imageSize, outletName, commonsPhotos, openversePhotos };

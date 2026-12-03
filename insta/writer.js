@@ -304,15 +304,24 @@ Pictures, photos and icons are handled outside of this text: if the request is o
   return { copy: c, note, removedNumbers };
 }
 
+// new search words for real photos that fit the story (for "find pics" in Discord), different from ones already tried
+async function photoSearchTerms(key, story, copy, tried = []) {
+  const c = copy || {};
+  const facts = [c.title, c.sub, ...(c.s2_points || []), ...(c.kicker_text || []), ...(c.two || []).map(x => x && x.text)].filter(Boolean).join('\n').replace(/\*/g, '').slice(0, 1500);
+  const out = await groqJSON(key, [{ role: 'user', content: `Story: ${story.headline}\n${facts}\n\nGive 4 short search terms (2-4 words each) for finding real photos that fit this story on Wikimedia Commons and Flickr: the people (full names), named places, buildings, animals or objects in it. Not charts, maps or abstract ideas.${tried.length ? ` Use different terms from these, which were already tried: ${tried.join('; ')}.` : ''}\nReturn JSON: {"terms": ["...", "..."]}` }],
+  { maxTokens: 900, temperature: 0.3 });
+  return list(out && out.terms, 4, 60);
+}
+
 function buildCaption(copy, template, outlets, photoCredits = []) {
   // *stars* mark yellow words on the slides; Instagram would show them as real stars
   const parts = [String(copy.caption || '').replace(/\*+([^*\n]+)\*+/g, '$1').replace(/\*/g, '')];
   parts.push('Follow @brief_world_news for news that actually makes sense 🌍 Full story: link in bio');
   if (template !== 'A') parts.push("Swipe until the end if you're interested in joining us 👀");
   if (outlets.length) parts.push(`Original reporting: ${outlets.join(', ')}`);
-  if (photoCredits.length) parts.push(`Photos: ${[...new Set(photoCredits)].join('; ')}, via Wikimedia Commons`);
+  if (photoCredits.length) parts.push(`Photos: ${[...new Set(photoCredits)].join('; ')}`);
   parts.push(copy.hashtags.join(' '));
   return parts.filter(Boolean).join('\n\n').slice(0, 2100);
 }
 
-module.exports = { writePost, editPost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText, findRepeats, dropRepeats, SLIDE_PLAN };
+module.exports = { writePost, editPost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText, findRepeats, dropRepeats, SLIDE_PLAN, photoSearchTerms };

@@ -41,8 +41,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { gatherSources, fetchImage, commonsPhotos } = require('./sources');
-const { writePost, editPost, buildCaption, groqJSON, normalize } = require('./writer');
+const { gatherSources, fetchImage, commonsPhotos, openversePhotos } = require('./sources');
+const { writePost, editPost, buildCaption, groqJSON, normalize, photoSearchTerms } = require('./writer');
 const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
@@ -109,7 +109,7 @@ function prune(I) {
   I.posted = I.posted.filter(p => now - p.at < 30 * 24 * HOUR);
   I.deletes = I.deletes.filter(x => now - x.at < 7 * 24 * HOUR);
   // the slide text and article text are only kept while a draft can still be changed
-  for (const d of I.drafts) if (d.status !== 'pending' && d.status !== 'approved') { delete d.copy; delete d.src; delete d.photoPool; }
+  for (const d of I.drafts) if (d.status !== 'pending' && d.status !== 'approved') { delete d.copy; delete d.src; delete d.photoPool; delete d.photoTerms; }
 }
 
 const dayKey = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: CFG.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
@@ -186,7 +186,7 @@ function whyNotDraft(I) {
 // ── making a draft ────────────────────────────────────────────────
 // ── photos ────────────────────────────────────────────────────────
 // candidates in order: each article's lead photo, the articles' other photos, then free photos of the places/people in the story
-async function photoPool(sources, ideas) {
+async function photoPool(sources, ideas, want = 7) {
   const pool = [], seen = new Set();
   // p.key = what a free photo shows ("sea temperature anomaly"), so two searches can't bring the same kind of picture twice
   const add = (p) => { if (p && p.url && !seen.has(p.url) && !(p.key && seen.has('k:' + p.key))) { seen.add(p.url); if (p.key) seen.add('k:' + p.key); pool.push(p); } };
@@ -196,12 +196,52 @@ async function photoPool(sources, ideas) {
   }
   if (CFG.useFreePhotos) {
     if (!(ideas || []).length) log('  the AI gave no photo search terms');
-    for (const term of (ideas || []).slice(0, 3)) {
-      try { const got = await commonsPhotos(term, 2); got.forEach(add); log(`  free photos for "${term}": ${got.length}`); } catch (e) { log(`  no free photos for "${term}": ${e.message}`); }
-    }
+    const terms = (ideas || []).slice(0, 3);
+    for (const term of terms) await freeSearch(commonsPhotos, 'Wikimedia', term, 2, add);
+    for (const term of terms) if (pool.length < want) await freeSearch(openversePhotos, 'Openverse', term, 2, add);
   }
   return pool.slice(0, 14);
 }
+async function freeSearch(fn, name, term, n, add) {
+  try { const got = await fn(term, n); got.forEach(add); log(`  ${name} photos for "${term}": ${got.length}`); return got; }
+  catch (e) { log(`  no ${name} photos for "${term}": ${e.message}`); return []; }
+}
+
+// "find pics of elephants at a waterhole for slide 3" -> "elephants at a waterhole" ("" when they didn't say what to look for)
+function searchTermsFrom(text) {
+  const t = String(text || '');
+  const quoted = t.match(/["\u201c\u201d]([^"\u201c\u201d]{3,60})["\u201c\u201d]/);
+  if (quoted) return quoted[1].trim();
+  const PIC = '(?:pics?|pictures?|photos?|images?|imgs?)';
+  const m = t.match(new RegExp(`\\b${PIC}\\s+(?:online\\s+)?(?:of|showing|with|about|from|for)\\s+(.+)`, 'i'))
+    || t.match(new RegExp(`\\b(?:find|search(?:\\s+for)?|look\\s+(?:up|for)|google|get)\\s+(?!(?:me\\s+)?(?:some\\s+|more\\s+|new\\s+|other\\s+|better\\s+|different\\s+|real\\s+|good\\s+)*${PIC}\\b)(.+?)\\s+${PIC}\\b`, 'i'));
+  if (!m) return '';
+  const s = m[1].replace(/\s*\b(?:for|on|in|to)\s+(?:the\s+)?(?:slide\s*\d|cover|first slide|last slide)\b.*$/i, '')
+    .replace(/\b(?:online|on the internet|on google|on the web|please|pls|plz|thanks?|instead)\b/gi, ' ').replace(/[.!?,;:]+\s*$/, '').replace(/\s+/g, ' ').trim();
+  if (!s || /^(?:the\s+)?(?:slide\s*\d|cover|first slide|last slide)\b/i.test(s) || /^(?:the|this|that)?\s*(?:story|post|article|event|news|it|them)$/i.test(s) || s.split(' ').length > 8) return '';
+  return s;
+}
+
+// "find pics": searches free photo collections online (Wikimedia Commons, then Openverse for Flickr and more),
+// with the words they gave, or new search words from the AI, or the headline's names
+async function findPhotosOnline(d, copy, text, have) {
+  const asked = searchTermsFrom(text);
+  const tried = [...new Set([...((copy && copy.photo_ideas) || []), ...(d.photoTerms || [])])];
+  let terms = asked ? [asked] : [];
+  if (!terms.length && CFG.groqKey) { try { terms = await photoSearchTerms(CFG.groqKey, { headline: d.headline }, copy, tried); } catch (e) { log('  no photo search words from the AI: ' + e.message); } }
+  if (!terms.length) terms = [String(d.headline || '').replace(/[^\p{L}\s'-]/gu, ' ').split(/\s+/).filter(w => /^\p{Lu}/u.test(w)).slice(0, 3).join(' ')].filter(Boolean);
+  const found = [], seen = new Set(have.map(p => p && p.url).filter(Boolean));
+  for (const p of have) if (p && p.key) seen.add('k:' + p.key);
+  const add = (p) => { if (p && p.url && !seen.has(p.url) && !(p.key && seen.has('k:' + p.key))) { seen.add(p.url); if (p.key) seen.add('k:' + p.key); found.push(p); } };
+  for (const term of terms.slice(0, 4)) {
+    await freeSearch(commonsPhotos, 'Wikimedia', term, 3, add);
+    await freeSearch(openversePhotos, 'Openverse', term, 3, add);
+    if (found.length >= 6) break;
+  }
+  d.photoTerms = [...tried, ...terms].slice(-12);
+  return { terms, found };
+}
+
 // downloads `count` photos, trying `first` before the rest of the pool and skipping any that fail
 async function loadPhotos(pool, count, first = []) {
   const out = [], tried = new Set();
@@ -224,7 +264,7 @@ async function loadPhotosAt(use) {
   return out;
 }
 const photoCtx = (photos) => ({ photo: photos[0] ? photos[0].src : null, credit: photos[0] ? photos[0].credit : '', photos });
-const photoCredits = (photos) => photos.filter(p => p && p.attribution).map(p => p.attribution);
+const photoCredits = (photos) => photos.filter(p => p && p.attribution).map(p => `${p.attribution} via ${p.credit || 'Wikimedia Commons'}`);
 const keepPhoto = (p) => { if (!p) return null; const { src, ...rest } = p; return rest; };
 function photoLine(d) {
   const use = (d.photoUse || []).filter(Boolean), spots = PHOTO_SPOTS[d.template] || 1;
@@ -242,7 +282,7 @@ async function makeDraft(I, story, template) {
   if (!sources.length) throw new Error("couldn't read any of the articles (the sites blocked the bot or the pages were too short)");
   if (!story.headline) story.headline = sources[0].title;
   const { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
-  const pool = await photoPool(sources, copy.photo_ideas);
+  const pool = await photoPool(sources, copy.photo_ideas, (PHOTO_SPOTS[template] || 1) + 2);
   const photos = await loadPhotos(pool, PHOTO_SPOTS[template] || 1);
   const outlets = [...new Set(sources.map(s => s.outlet))];
   copy.sources = outlets.join(', ');
@@ -341,7 +381,7 @@ const EDIT_HELP = [
   '• Say what to fix in plain words, like "take out the Moon part" or "make the title shorter". The AI redoes the post, using only facts from the articles.',
   '• Change words yourself: "old words" -> "new words" (one change per line). Works on the slides and the caption.',
   '• Write the whole caption yourself: caption: your caption here',
-  '• Pictures: say "add pictures" or "different photo" to use other photos from the articles, or attach your own picture (add "slide 2" to put it on slide 2).',
+  '• Pictures: say "find pics" and the bot searches online for free photos that fit the story (or pick the words: "find pics of Kalahari elephants"). "different photo" swaps in other photos it already found, or attach your own picture. Add "slide 2" to put it on slide 2.',
   'The new version shows up here within about 5 minutes. React ✅ on the new version to post it.',
   '🗑️ Already posted and needs to come down? Reply "delete" to the "Posted on Instagram" message, or send "delete" with the post\'s Instagram link.',
 ].join('\n');
@@ -525,22 +565,38 @@ async function handleEdit(dc, I, d, m, renderOk) {
       mine.forEach((a, i) => { use[where[i]] = { url: a.url, credit: '' }; });
       picWhat = `put in your ${mine.length === 1 ? 'picture' : mine.length + ' pictures'}`;
     } else if (picAsk) {
-      const unused = (d.photoPool || []).filter(p => !use.some(u => u && u.url === p.url));
-      const empty = where.filter(i => !use[i]), filled = where.filter(i => use[i]);
       const wantsSwap = /\b(different|another|other|change|swap|replace|new|better|instead)\b/i.test(text);
+      const wantsSearch = /\b(find|search|look\s*(?:up|for)|google|online|internet|web)\b/i.test(text);
+      let unused = (d.photoPool || []).filter(p => !use.some(u => u && u.url === p.url));
+      // search online when they ask, or when the photos found with the draft have run out
+      let searched = null;
+      if (wantsSearch || !unused.length) {
+        searched = await findPhotosOnline(d, copy, text, [...(d.photoPool || []), ...use]);
+        d.photoPool = [...(d.photoPool || []), ...searched.found].slice(-40);
+        unused = wantsSearch ? searched.found : [...unused, ...searched.found];
+      }
+      const named = /\bslide\s*\d|\bcover\b|\bfirst slide\b/i.test(text);
+      const empty = where.filter(i => !use[i]);
+      // a search with no slide named replaces every photo but the cover's (the cover keeps the article's own photo)
+      const filled = where.filter(i => use[i] && (named || !wantsSearch || i !== 0 || spots === 1));
+      const found = searched && searched.found.length ? ` (searched online for "${searched.terms.join('", "')}")` : '';
       if (empty.length && unused.length) {
         const add = empty.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; return unused[k]; });
-        picWhat = `added ${add.length} more photo${add.length > 1 ? 's' : ''} (${[...new Set(add.map(p => p.credit))].join(', ')})`;
-      } else if (wantsSwap && filled.length && unused.length) {
+        picWhat = `added ${add.length} more photo${add.length > 1 ? 's' : ''} from ${[...new Set(add.map(p => p.credit || 'you'))].join(', ')}${found}`;
+      } else if ((wantsSwap || wantsSearch) && filled.length && unused.length) {
         const swap = filled.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; return i; });
-        picWhat = `swapped in ${swap.length === 1 ? 'a different photo' : swap.length + ' different photos'}`;
-      } else if (!unused.length) picFail = "I couldn't find any more photos for this story. Reply to the draft with a picture attached and I'll put it on the slides.";
+        picWhat = `swapped in ${swap.length === 1 ? 'a different photo' : swap.length + ' different photos'}${found}`;
+      } else if (!unused.length) picFail = searched && searched.terms.length
+        ? `I searched online for "${searched.terms.join('", "')}" but found no free photos that fit. Try other words, like "find pics of" and a place or person in the story, or reply with your own picture attached.`
+        : "I couldn't find any more photos for this story. Reply to the draft with a picture attached and I'll put it on the slides.";
       else picFail = spots === 1
         ? 'This template only has room for one photo (on the cover). Say "different photo" to swap it, or reply with your own picture attached.'
         : 'Every picture spot already has a photo. Say "different photo" to swap them, or reply with your own picture attached.';
     }
     let textNote = '';
-    if (CFG.groqKey && text && !(atts.length && text.split(/\s+/).length <= 6)) {
+    // a short reply that's only about pictures ("find pics of the dam") doesn't need the AI to look at the text
+    const picOnly = picAsk && !atts.length && text.length <= 140 && !/\b(title|caption|text|words?|lines?|sentences?|facts?|wrong|typo|spelling|shorter|longer|rewrite|headline|bullets?|stats?|numbers?|quotes?)\b/i.test(text);
+    if (CFG.groqKey && text && !picOnly && !(atts.length && text.split(/\s+/).length <= 6)) {
       try {
         const r = await editPost(CFG.groqKey, { headline: d.headline }, d.src, copy, text, d.template);
         const { sources: _s, ...before } = copy;
