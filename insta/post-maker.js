@@ -180,8 +180,10 @@ FORMATS:
 - "story": something that unfolds in 3-6 moments or steps (a chain of events, how it happened, a race against time), each easy to show with a photo.
 - "stats": a longer story with at least 4 meaningful numbers (amounts, counts, percentages) that show how big it is.
 - "explainer": a longer, complicated story with two sides or key players and open questions.
+How to choose: a longer story whose value is in its numbers -> "stats"; a longer story whose value is in explaining a complicated situation with sides -> "explainer". Otherwise go by the story's HOOK (the one thing that would make a teen stop scrolling): a funny or blunt real quote -> "meme"; an irony, a coincidence or an absurd detail -> "twist"; one jaw-dropping fact or first -> "shock"; a chain of events -> "story"; important news with no playful angle -> "serious".
+Examples: "China cracks down on 'bossy CEO' and time-travel plots in short dramas" -> twist (absurd detail). "China drafts rules for relationships between humans and robots" -> shock. "Senators grill a tech CEO over chips smuggled to China" -> serious. "How a hiker survived 3 days lost in the mountains" -> story.
 Never pick "meme" or "twist" for deaths, disasters, violence or other tragedies.
-Return JSON: {"format": "meme|twist|shock|serious|story|stats|explainer", "why": "a few words about this story"}` }], { maxTokens: 700, temperature: 0 });
+Return JSON: {"format": "meme|twist|shock|serious|story|stats|explainer", "why": "a few words about this story's hook"}` }], { maxTokens: 700, temperature: 0 });
       if (FORMATS[r && r.format]) { format = r.format; why = String(r.why || '').slice(0, 80); }
     } catch (e) { log('  could not ask the AI which template fits: ' + e.message); }
   }
