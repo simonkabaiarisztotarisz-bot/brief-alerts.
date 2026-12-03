@@ -73,7 +73,7 @@ Go to the **Actions** tab → **Breaking news alerts + Instagram posts** → **R
 - **mode = check**: posts a checklist in your Discord channel showing which keys work, and whether the bot can delete posts.
 - **mode = sample**: sends a sample post (the Ghana malaria story) to Discord. Tap ✅ to test approvals. A sample never gets posted.
 - **mode = trend**: the bot looks for a trending story right now (instead of waiting for its 2-hour check) and sends you a draft if one fits. This is the real thing: the bot picks the story and writes it.
-- **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick.
+- **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick. Put A, B or C in the **template** box to choose the template (leave it blank for the next one in turn).
 
 ---
 
