@@ -176,7 +176,8 @@ async function writePost(key, story, sources, template) {
 }
 
 function buildCaption(copy, template, outlets) {
-  const parts = [copy.caption];
+  // *stars* mark yellow words on the slides; Instagram would show them as real stars
+  const parts = [String(copy.caption || '').replace(/\*+([^*\n]+)\*+/g, '$1').replace(/\*/g, '')];
   parts.push('Follow @brief_world_news for news that actually makes sense 🌍 Full story: link in bio');
   if (template !== 'A') parts.push("Swipe until the end if you're interested in joining us 👀");
   if (outlets.length) parts.push(`Original reporting: ${outlets.join(', ')}`);
