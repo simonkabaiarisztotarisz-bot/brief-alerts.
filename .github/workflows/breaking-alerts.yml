@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'normal, check (tests your keys) or sample (sends a sample post to Discord, never posts it)'
+        description: 'normal, now (posts the drafts you approved right away), check (tests your keys) or sample (sends a sample post to Discord, never posts it)'
         required: false
         default: 'normal'
       url:
