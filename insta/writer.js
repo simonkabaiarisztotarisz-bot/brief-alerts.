@@ -187,6 +187,21 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
   return { copy, problems, removedNumbers: stillBad };
 }
 
+// Someone on the team replied to a draft in Discord asking for a change: the AI makes it, still using only the articles
+async function editPost(key, story, sources, copy, request) {
+  const ok = numbersIn(sources.map(s => s.title + '\n' + s.text).join('\n') + '\n' + story.headline);
+  const src = sources.map((s, i) => `SOURCE ${i + 1}: ${s.outlet}\n${s.text}`).join('\n\n');
+  const { sources: _outlets, ...post } = copy;
+  const out = await groqJSON(key, [{ role: 'system', content: SYSTEM }, { role: 'user', content: `SOURCES:\n${src}\n\nPOST (JSON):\n${JSON.stringify(post)}\n\nSomeone on the Brief team checked this post and asked for this change:\n"""\n${String(request).slice(0, 1500)}\n"""\n\nMake that change and keep everything else the same, unless the change needs more edits. Facts still have to come from the SOURCES: if they ask for something the sources don't support, leave it out and say so in the note. Keep the *asterisks* around the yellow words. stats stays exactly 4 items or [].\nReturn the full post as JSON with exactly the same keys, plus "note": "one short sentence saying what you changed"` }],
+  { maxTokens: 2800, temperature: 0.2 });
+  const note = str(out && out.note, 200);
+  let c = normalize(out);
+  if (!c.title || (!c.s2_points.length && (copy.s2_points || []).length)) throw new Error('the AI sent back an incomplete post');
+  const removedNumbers = badNumbers(allText(c), ok);
+  c = dropUnsupported(c, ok, story);
+  return { copy: c, note, removedNumbers };
+}
+
 function buildCaption(copy, template, outlets) {
   // *stars* mark yellow words on the slides; Instagram would show them as real stars
   const parts = [String(copy.caption || '').replace(/\*+([^*\n]+)\*+/g, '$1').replace(/\*/g, '')];
@@ -197,4 +212,4 @@ function buildCaption(copy, template, outlets) {
   return parts.filter(Boolean).join('\n\n').slice(0, 2100);
 }
 
-module.exports = { writePost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText };
+module.exports = { writePost, editPost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText };

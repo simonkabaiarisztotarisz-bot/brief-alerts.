@@ -253,7 +253,10 @@ async function renderPost(template, copy, ctx, outDir) {
   return files;
 }
 
-module.exports = { renderPost, slidesFor, dateET, TEMPLATES: Object.keys(LAYOUTS.order) };
+// is the slide maker installed in this run? (GitHub only installs it when there's something to draw)
+function canRender() { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } }
+
+module.exports = { renderPost, slidesFor, dateET, canRender, TEMPLATES: Object.keys(LAYOUTS.order) };
 
 // Try it:  node insta/render.js insta/fixtures/sample-copy.json A out/
 if (require.main === module) {

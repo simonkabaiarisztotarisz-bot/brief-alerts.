@@ -11,6 +11,7 @@
 //    4. makes the slides in the next template (A → B → C → A …)
 //    5. sends a preview to your Discord channel with ✅ and ❌ under it
 //  Tap ✅ and the next run posts it to Instagram. Tap ❌ to skip it.
+//  Reply to the preview to change it: say what to fix and the AI redoes it, or swap words yourself ("old" -> "new").
 //  Max 2 posts a day, at least 3 hours apart, only between 7 AM and 10:59 PM.
 //
 //  Settings (GitHub secrets / environment variables — never paste keys in here):
@@ -40,12 +41,12 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { gatherSources, fetchImage } = require('./sources');
-const { writePost, buildCaption, groqJSON } = require('./writer');
+const { writePost, editPost, buildCaption, groqJSON } = require('./writer');
 const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
 const { publishCarousel, whoAmI } = require('./instagram');
-const { renderPost, TEMPLATES } = require('./render');
+const { renderPost, canRender, TEMPLATES } = require('./render');
 
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
@@ -104,6 +105,8 @@ function prune(I) {
   I.queue = I.queue.filter(q => now - q.ts < 24 * HOUR);
   I.drafts = I.drafts.filter(d => now - d.createdAt < 7 * 24 * HOUR);
   I.posted = I.posted.filter(p => now - p.at < 30 * 24 * HOUR);
+  // the slide text and article text are only kept while a draft can still be changed
+  for (const d of I.drafts) if (d.status !== 'pending' && d.status !== 'approved') { delete d.copy; delete d.src; }
 }
 
 const dayKey = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: CFG.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
@@ -184,11 +187,11 @@ async function makeDraft(I, story, template) {
   if (!sources.length) throw new Error("couldn't read any of the articles (the sites blocked the bot or the pages were too short)");
   if (!story.headline) story.headline = sources[0].title;
   const { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
-  let photo = null, credit = '';
+  let photo = null, credit = '', photoUrl = '';
   if (CFG.usePhotos) {
     for (const s of sources) {
       if (!s.image) continue;
-      try { photo = await fetchImage(s.image); credit = s.outlet; break; } catch (e) { log(`  photo from ${s.outlet} not used: ${e.message}`); }
+      try { photo = await fetchImage(s.image); credit = s.outlet; photoUrl = s.image; break; } catch (e) { log(`  photo from ${s.outlet} not used: ${e.message}`); }
     }
   }
   const outlets = [...new Set(sources.map(s => s.outlet))];
@@ -197,7 +200,15 @@ async function makeDraft(I, story, template) {
   const files = await renderPost(template, copy, { photo, credit, sources: copy.sources }, outDir);
   const named = files.map((f, i) => { const n = path.join(outDir, `brief-${id}-${i + 1}.jpg`); fs.renameSync(f, n); return n; });
   const caption = buildCaption(copy, template, outlets);
-  return { id, template, copy, caption, files: named, problems, removedNumbers, headline: story.headline, links: story.links, score: story.score || 0, viral: story.viral || 0, trending: story.trending || [] };
+  // kept with the draft so a reply in Discord can change it later
+  const src = sources.map(s => ({ outlet: s.outlet, title: s.title, text: s.text.slice(0, Math.floor(7000 / sources.length)) }));
+  return { id, template, copy, caption, files: named, problems, removedNumbers, headline: story.headline, links: story.links, score: story.score || 0, viral: story.viral || 0, trending: story.trending || [], src, photoUrl, credit, outlets };
+}
+
+// what we remember about a draft while it waits in Discord
+function keepDraft(I, d, msgId, extra = {}) {
+  I.drafts.push({ id: d.id, msgId, template: d.template, headline: d.headline, caption: d.caption, createdAt: Date.now(), status: CFG.autoPost ? 'approved' : 'pending', approvedAt: Date.now(),
+    copy: d.copy, src: d.src, photoUrl: d.photoUrl || '', credit: d.credit || '', outlets: d.outlets || [], ...extra });
 }
 
 async function sendPreview(dc, I, d, sample) {
@@ -213,6 +224,7 @@ async function sendPreview(dc, I, d, sample) {
     sample ? "🧪 This is a sample to test the setup. Reacting to it won't post anything."
       : CFG.autoPost ? '🤖 AUTO_POST is on, so this posts on the next run. React ❌ now to stop it.'
         : `React ✅ to post it on Instagram or ❌ to skip it. Posts today: ${postsToday(I)}/${CFG.maxPerDay}`,
+    sample ? '' : '✏️ Something to fix? Reply to this message and say what to change. Reply "help" for more ways.',
   ].filter(Boolean);
   const msg = await dc.send(CFG.channel, {
     content: lines.join('\n').slice(0, 1990),
@@ -246,11 +258,198 @@ async function checkReactions(dc, I, botId) {
       log(`approved by ${d.approvedBy}: ${d.headline}`);
       continue;
     }
-    if (d.status === 'pending' && Date.now() - d.createdAt > CFG.expireHours * HOUR) {
+    if (d.status === 'pending' && Date.now() - (d.updatedAt || d.createdAt) > CFG.expireHours * HOUR) {
       d.status = 'expired';
       await reply(dc, d, `⌛ Nobody approved this within ${CFG.expireHours} hours, so it won't be posted.`);
     }
   }
+}
+
+// the slide pictures of a preview message, in order
+async function downloadSlides(dc, msgId, dir, prefix) {
+  const msg = await dc.message(CFG.channel, msgId);
+  const atts = (msg.attachments || []).filter(a => /\.jpe?g$/i.test(a.filename))
+    .sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
+  if (atts.length < 2) throw new Error('the slide pictures are missing from the Discord message');
+  const files = [];
+  for (const [i, a] of atts.entries()) {
+    const r = await fetch(a.url);
+    if (!r.ok) throw new Error(`could not download slide ${i + 1} from Discord`);
+    const f = path.join(dir, `${prefix}${i + 1}.jpg`);
+    fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+    files.push(f);
+  }
+  return files;
+}
+
+// ── changes asked for in Discord (a reply to a draft) ─────────────
+const EDIT_HELP = [
+  '✏️ **Changing a draft before it posts.** Reply to the draft message with one of these:',
+  '• Say what to fix in plain words, like "take out the Moon part" or "make the title shorter". The AI redoes the post, using only facts from the articles.',
+  '• Change words yourself: "old words" -> "new words" (one change per line). Works on the slides and the caption.',
+  '• Write the whole caption yourself: caption: your caption here',
+  'The new version shows up here within about 5 minutes. React ✅ on the new version to post it.',
+].join('\n');
+const isOpen = (d) => !d.sample && (d.status === 'pending' || d.status === 'approved') && !!d.msgId;
+const big = (id) => { try { return BigInt(id || 0); } catch (_) { return 0n; } }; // Discord IDs are big numbers
+
+// replies to open drafts that haven't been handled yet, oldest first
+async function newReplies(dc, I) {
+  const open = I.drafts.filter(isOpen);
+  if (!open.length) return [];
+  const byMsg = new Map();
+  for (const d of open) for (const id of [d.msgId, ...(d.oldMsgIds || [])]) byMsg.set(id, d);
+  let after = open.map(d => d.seen || d.msgId).sort((a, b) => (big(a) < big(b) ? -1 : 1))[0];
+  const out = [];
+  for (let page = 0; page < 5; page++) {
+    const batch = await dc.messages(CFG.channel || I.channel, after) || [];
+    for (const m of batch) {
+      const d = m.message_reference && byMsg.get(m.message_reference.message_id);
+      if (d && !(m.author && m.author.bot) && big(m.id) > big(d.seen || d.msgId)) out.push({ d, m });
+    }
+    if (batch.length < 100) break;
+    after = batch.map(m => m.id).sort((a, b) => (big(a) < big(b) ? 1 : -1))[0];
+  }
+  return out.sort((a, b) => (big(a.m.id) < big(b.m.id) ? -1 : 1));
+}
+
+// "old words" -> "new words": finds them even when some words are highlighted with *stars* or the case differs
+function swapText(s, a, b) {
+  if (typeof s !== 'string' || !a.trim()) return s;
+  const pat = a.trim().split(/\s+/).map(w => [...w].map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\**')).join('\\**\\s+\\**');
+  for (const flags of ['g', 'gi']) {
+    if (!new RegExp(pat, flags).test(s)) continue;
+    const out = s.replace(new RegExp(pat, flags), () => b);
+    return (out.match(/\*/g) || []).length % 2 ? out.replace(/\*/g, '') : out; // never leave half a *highlight*
+  }
+  return s;
+}
+const SLIDE_KEYS = new Set(['title', 'sub', 'kicker', 'kicker_text', 's2_title', 's2_sub', 's2_points', 'stats', 's4_title', 's4_points', 'two', 'next_title', 'next', 'unknown', 'sources']);
+function swapInCopy(copy, a, b) {
+  const hits = { slide: 0, caption: 0 };
+  const walk = (v, part) => {
+    if (typeof v === 'string') { const n = swapText(v, a, b); if (n !== v) hits[part]++; return n; }
+    if (Array.isArray(v)) return v.map(x => walk(x, part));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, part)]));
+    return v;
+  };
+  for (const k of Object.keys(copy)) copy[k] = walk(copy[k], SLIDE_KEYS.has(k) ? 'slide' : 'caption');
+  return hits;
+}
+
+// returns 'done', or 'later' when the change needs the slide maker and it isn't installed in this run
+async function handleEdit(dc, I, d, m, renderOk) {
+  const text = String(m.content || '').replace(/<@[!&]?\d+>/g, '').trim(); // without @mentions
+  const who = (m.author && (m.author.global_name || m.author.username)) || 'someone';
+  const answer = (t) => dc.send(CFG.channel, { content: t.slice(0, 1900), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } })
+    .catch(e => log('could not answer in Discord:', e.message));
+  if (CFG.approvers.length && !CFG.approvers.includes(m.author.id)) return 'done';
+  if (!text) { await answer("I couldn't read that reply. Keep the @ mention on when you reply (it's on by default), or turn on Message Content Intent for the bot (see the README)."); return 'done'; }
+  if (/^\W*(help|commands?|\?)\W*$/i.test(text)) { await answer(EDIT_HELP); return 'done'; }
+  // "looks good", "nice 🔥" and emoji-only replies aren't change requests
+  if (/^(ok(ay)?|k|nice|good|great|cool|lgtm|looks? (good|great|fine)|yes|yep|yeah|no|nope|thanks?( you)?|ty|perfect|love (it|this)|lol|haha|wow|fire)\b[\s\W]*$/iu.test(text) || /^[\p{Extended_Pictographic}\s\u200d\ufe0f]+$/u.test(text)) return 'done';
+  if ((d.edits || 0) >= 15) { await answer('This draft has been changed 15 times already. Tap ❌ and make a new one.'); return 'done'; }
+
+  let copy = d.copy ? JSON.parse(JSON.stringify(d.copy)) : null;
+  let cap = d.captionOverride || '', outlets = [...(d.outlets || [])], what = '', removed = [], slidesChanged = false;
+  const capMatch = text.match(/^\s*caption\s*:\s*([\s\S]+)$/i);
+  const swaps = [...text.matchAll(/["“”]([^"“”\n]+)["“”]\s*(?:->|→|=>)\s*["“”]([^"“”\n]*)["“”]/g)].map(x => [x[1], x[2]]);
+  if (capMatch) {
+    cap = capMatch[1].trim().slice(0, 2200);
+    if (!cap) { await answer('Write the caption right after "caption:".'); return 'done'; }
+    what = 'new caption';
+  } else if (swaps.length) {
+    const missing = [];
+    for (const [a, b] of swaps) {
+      let hits = 0;
+      if (copy) { const h = swapInCopy(copy, a, b); hits += h.slide + h.caption; if (h.slide) slidesChanged = true; }
+      const o2 = outlets.map(o => swapText(o, a, b)); if (o2.join('|') !== outlets.join('|')) { outlets = o2; hits++; }
+      const base = cap || (copy ? '' : d.caption);
+      if (base) { const c2 = swapText(base, a, b); if (c2 !== base) { cap = c2; hits++; } }
+      if (!hits) missing.push(a);
+    }
+    if (missing.length === swaps.length) { await answer(`I couldn't find ${missing.map(x => `"${x}"`).join(', ')} in this post. Copy the words exactly as they show up.`); return 'done'; }
+    const done = swaps.filter(([a]) => !missing.includes(a));
+    what = 'changed ' + done.map(([a, b]) => `"${a}" → "${b}"`).join(', ') + (missing.length ? ` (couldn't find ${missing.map(x => `"${x}"`).join(', ')})` : '');
+  } else {
+    if (!copy || !d.src) { await answer("I can't redo this draft with the AI because it was made before editing was added. You can still change words yourself with \"old\" -> \"new\", or tap ❌ and make a new one."); return 'done'; }
+    if (!CFG.groqKey) { await answer('The AI key is missing, so I can only do "old" -> "new" changes right now.'); return 'done'; }
+    if (!renderOk) return 'later';
+    try {
+      const r = await editPost(CFG.groqKey, { headline: d.headline }, d.src, copy, text);
+      const { sources: _s, ...before } = copy;
+      if (JSON.stringify(r.copy) === JSON.stringify(before)) { await answer(`I didn't find anything to change for that${r.note ? ` (${r.note})` : ''}. Say what you want different.`); return 'done'; }
+      copy = { ...r.copy, sources: copy.sources };
+      removed = r.removedNumbers;
+      what = r.note || 'made the change';
+      slidesChanged = true;
+      if (/caption/i.test(text)) cap = ''; // they asked about the caption, so the AI's new caption replaces a hand-written one
+    } catch (e) { await answer(`⚠️ Couldn't make that change: ${e.message}. Try again, or change the words yourself with "old" -> "new".`); return 'done'; }
+  }
+  if (slidesChanged && !renderOk) return 'later';
+
+  // new slides if the slide text changed, otherwise the same pictures again
+  const v = (d.edits || 0) + 2;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-edit-'));
+  let files;
+  if (slidesChanged) {
+    let photo = null;
+    if (d.photoUrl) { try { photo = await fetchImage(d.photoUrl); } catch (e) { log('  photo not used:', e.message); } }
+    const made = await renderPost(d.template, copy, { photo, credit: d.credit, sources: copy.sources }, dir);
+    files = made.map((f, i) => { const n = path.join(dir, `brief-${d.id}-v${v}-${i + 1}.jpg`); fs.renameSync(f, n); return n; });
+  } else {
+    files = await downloadSlides(dc, d.msgId, dir, `brief-${d.id}-v${v}-`);
+  }
+  const caption = cap || buildCaption(copy, d.template, outlets);
+  const lines = [
+    `✏️ **Updated version** (asked by ${who}): ${what}`.slice(0, 500),
+    `**${d.headline}**`,
+    removed.length ? `✂️ Took out numbers it couldn't find in the articles: ${removed.join(', ')}` : '',
+    `React ✅ on this version to post it or ❌ to skip it. Reply to it for more changes. Posts today: ${postsToday(I)}/${CFG.maxPerDay}`,
+  ].filter(Boolean);
+  const msg = await dc.send(CFG.channel, {
+    content: lines.join('\n').slice(0, 1990),
+    embeds: [{ title: 'Caption', description: caption.slice(0, 4000), color: 0x3a5bd6 }],
+    message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] },
+  }, files);
+  await dc.react(CFG.channel, msg.id, '✅');
+  await dc.react(CFG.channel, msg.id, '❌');
+  // the old preview stays for reference, but its ✅ no longer counts
+  try {
+    await dc.edit(CFG.channel, d.msgId, { content: '🗑️ Old version. It was replaced by an updated one below, so reacting here does nothing.' });
+    for (const e of ['✅', '❌']) await dc.unreact(CFG.channel, d.msgId, e).catch(() => {});
+  } catch (e) { log('could not mark the old preview:', e.message); }
+  d.oldMsgIds = [...(d.oldMsgIds || []), d.msgId].slice(-20);
+  d.msgId = msg.id;
+  if (copy) d.copy = copy;
+  if (cap) d.captionOverride = cap; else delete d.captionOverride;
+  d.outlets = outlets;
+  d.caption = caption;
+  d.status = 'pending'; delete d.told; d.updatedAt = Date.now(); d.edits = (d.edits || 0) + 1;
+  log(`changed "${d.headline}" for ${who}: ${what}`);
+  return 'done';
+}
+
+async function checkEdits(dc, I) {
+  let list;
+  try { list = await newReplies(dc, I); } catch (e) { log('could not read replies:', e.message); return; }
+  const renderOk = canRender();
+  for (const { d, m } of list) {
+    if (!isOpen(d)) continue;
+    let r = 'done';
+    try { r = await handleEdit(dc, I, d, m, renderOk); } catch (e) {
+      log('could not make a change:', e.message);
+      await dc.send(CFG.channel, { content: `⚠️ Couldn't make that change: ${e.message}`.slice(0, 1900), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } }).catch(() => {});
+    }
+    if (r === 'later') { log('a change needs the slide maker, so it waits for the next run'); break; }
+    d.seen = m.id;
+  }
+}
+
+// for --needs-render: is someone waiting for a change?
+async function editsWaiting(I) {
+  if (!CFG.botToken || !(CFG.channel || I.channel) || !I.drafts.some(isOpen)) return false;
+  try { return (await newReplies(discord(CFG.botToken), I)).length > 0; } catch (_) { return false; }
 }
 
 // ── hosting the pictures so Instagram can download them ───────────
@@ -293,19 +492,7 @@ async function publishApproved(dc, I) {
     if (wait) { if (d.told !== wait.slice(0, 20)) { d.told = wait.slice(0, 20); await reply(dc, d, `👍 Approved. ${wait[0].toUpperCase() + wait.slice(1)}.`); } continue; }
     try {
       log('posting to Instagram:', d.headline);
-      const msg = await dc.message(CFG.channel, d.msgId);
-      const atts = (msg.attachments || []).filter(a => /\.jpe?g$/i.test(a.filename))
-        .sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
-      if (atts.length < 2) throw new Error('the slide pictures are missing from the Discord message');
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-pub-'));
-      const files = [];
-      for (const [i, a] of atts.entries()) {
-        const r = await fetch(a.url);
-        if (!r.ok) throw new Error(`could not download slide ${i + 1} from Discord`);
-        const f = path.join(dir, `${i + 1}.jpg`);
-        fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
-        files.push(f);
-      }
+      const files = await downloadSlides(dc, d.msgId, fs.mkdtempSync(path.join(os.tmpdir(), 'brief-pub-')), '');
       const urls = hostImages(files, d.id);
       await waitPublic(urls[0]);
       const res = await publishCarousel({ token: CFG.igToken, userId: CFG.igUser, imageUrls: urls, caption: d.caption, aiLabel: CFG.aiLabel });
@@ -376,7 +563,7 @@ async function main() {
   // Used by the GitHub workflow to decide whether to install the slide maker this run
   if (ARGS.has('--needs-render')) {
     const waiting = freshQueue(I).length > 0 || scoutDue(I) || CFG.mode === 'trend';
-    const yes = CFG.mode !== 'check' && (!!CFG.url || CFG.mode === 'sample' || (!!CFG.botToken && !!CFG.groqKey && waiting && !whyNotDraft(I)));
+    const yes = CFG.mode !== 'check' && (!!CFG.url || CFG.mode === 'sample' || (!!CFG.botToken && !!CFG.groqKey && waiting && !whyNotDraft(I)) || await editsWaiting(I));
     console.log('render=' + (yes ? 'true' : 'false'));
     return;
   }
@@ -398,7 +585,9 @@ async function main() {
   try {
     if (!I.hello) { I.hello = await gatewayHello(CFG.botToken); log(I.hello ? 'bot signed in to Discord' : 'bot sign-in skipped'); }
     const me = await dc.me();
+    I.channel = CFG.channel; // lets the quick "anything to make?" step look for replies
 
+    await checkEdits(dc, I); // changes asked for in Discord go first, so a ✅ always counts for the newest version
     await checkReactions(dc, I, me.id);
     if (I.drafts.some(d => d.status === 'approved')) {
       if (CFG.igToken) await publishApproved(dc, I);
@@ -424,7 +613,7 @@ async function main() {
           d.viral = Math.max(0, Math.min(10, Math.round(Number(r.viral) || 0)));
         } catch (e) { log('could not rate the story:', e.message); }
         const msgId = await sendPreview(dc, I, d, false);
-        I.drafts.push({ id: d.id, msgId, template: d.template, headline: d.headline, caption: d.caption, createdAt: Date.now(), status: CFG.autoPost ? 'approved' : 'pending', approvedAt: Date.now() });
+        keepDraft(I, d, msgId);
       } catch (e) {
         log('could not make a post from that link:', e.message);
         await dc.send(CFG.channel, { content: `⚠️ Couldn't make an Instagram post from <${CFG.url}>: ${e.message}`.slice(0, 1990) });
@@ -449,7 +638,7 @@ async function main() {
           const d = await makeDraft(I, story, nextTemplate(I));
           const msgId = await sendPreview(dc, I, d, false);
           story.done = true;
-          I.drafts.push({ id: d.id, msgId, template: d.template, headline: d.headline, caption: d.caption, createdAt: Date.now(), status: CFG.autoPost ? 'approved' : 'pending', approvedAt: Date.now(), trending: (d.trending || []).map(t => t.term) });
+          keepDraft(I, d, msgId, { trending: (d.trending || []).map(t => t.term) });
         } catch (e) {
           log('could not make a post for this story:', e.message);
           if (story.tries >= 2) await dc.send(CFG.channel, { content: `⚠️ Couldn't make an Instagram post for "${story.headline}": ${e.message}`.slice(0, 1990), allowed_mentions: { parse: [] } }).catch(() => {});
