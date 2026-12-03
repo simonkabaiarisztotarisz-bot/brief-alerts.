@@ -80,6 +80,7 @@ The "Refresh Instagram token" workflow then renews the token on the 1st and 15th
 Go to the **Actions** tab → **Breaking news alerts + Instagram posts** → **Run workflow**:
 - **mode = check**: posts a checklist in your Discord channel showing which keys work, and whether the bot can delete posts.
 - **mode = sample**: sends a sample post (the Ghana malaria story) to Discord. Tap ✅ to test approvals. A sample never gets posted.
+- **mode = now**: posts the drafts you already approved right away, all of them, without waiting between posts and at any hour. The daily limit still counts.
 - **mode = trend**: the bot looks for a trending story right now (instead of waiting for its 2-hour check) and sends you a draft if one fits. This is the real thing: the bot picks the story and writes it.
 - **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick. Put a letter from A to H in the **template** box to choose the template (leave it blank and the bot picks the one that fits the story).
 
@@ -95,10 +96,10 @@ Repo → Settings → Secrets and variables → Actions → **Variables** tab �
 | `TREND_MIN_TRAFFIC` | 200 | how many Google searches a trend needs before the bot considers it (Google's feed shows early counts like 200+, 500+, 1000+) |
 | `TREND_CHECK_HOURS` | 2 | how often it checks Google Trends for a new story |
 | `USE_TRENDS` | true | false = only use breaking alerts, no Google Trends |
-| `MAX_POSTS_PER_DAY` | 2 | most posts in one day |
-| `MIN_HOURS_BETWEEN_POSTS` | 3 | hours between posts |
+| `MAX_POSTS_PER_DAY` | 10 | most posts in one day |
+| `MIN_HOURS_BETWEEN_POSTS` | 1 | hours between posts |
 | `POST_HOURS` | 7-22 | hours (Eastern) when posting is allowed |
-| `MAX_DRAFTS_PER_DAY` | 4 | most previews it sends you in a day |
+| `MAX_DRAFTS_PER_DAY` | 15 | most previews it sends you in a day |
 | `DRAFT_EXPIRE_HOURS` | 12 | how long a preview waits for your ✅ |
 | `DISCORD_APPROVER_IDS` | anyone | your Discord user ID (comma list for more people) so only you can approve |
 | `USE_ARTICLE_PHOTOS` | true | false = don't use the news articles' photos |
