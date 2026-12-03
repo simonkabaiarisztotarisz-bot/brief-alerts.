@@ -9,7 +9,7 @@
 
    For the story it picks:
    - it reads the actual news articles
-   - the AI writes the slides and the caption using only facts from those articles, with hook phrases ("JUST IN", "This is huge", "Here's what you need to know") and the exact words people are searching for on the slides, in the caption and in the hashtags (5, Instagram's limit)
+   - the AI writes the slides and the caption using only facts from those articles, with hook phrases ("JUST IN", "This is huge", "Here's what you need to know") and the exact words people are searching for on the slides, in the caption and in the hashtags (5, Instagram's limit). Captions never have emojis: the bot takes out any that slip in, even from a caption someone writes by hand
    - a second AI pass checks it against the articles, and every number is checked automatically (numbers that aren't in the articles get taken out)
    - it makes the slides in the next template: **A** (swap style) → **B** (newspaper style) → **C** (D.C. style) → A …
 3. A preview shows up in your Discord channel with ✅ and ❌ under it. Tap ✅ and it posts to Instagram within about 5–15 minutes. Tap ❌ to skip it.
