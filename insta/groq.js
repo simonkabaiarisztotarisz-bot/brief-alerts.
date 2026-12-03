@@ -55,7 +55,7 @@ async function groqJSON(key, messages, { maxTokens = 2500, temperature = 0.3, ef
   let lastErr;
   for (const model of await pickModels(key)) {
     let extra = /gpt-oss/.test(model) ? { reasoning_effort: effort, include_reasoning: false } : /qwen3/.test(model) ? { reasoning_effort: 'none' } : null;
-    let json = true, waits = 0, max = Math.max(300, Math.min(maxTokens, TPM - inTokens - 200));
+    let json = true, waits = 0, bumped = false, max = Math.max(300, Math.min(maxTokens, TPM - inTokens - 200));
     for (let attempt = 0; attempt < 6; attempt++) {
       const body = { model, messages, temperature, max_tokens: max, ...(extra || {}) };
       if (json) body.response_format = { type: 'json_object' };
@@ -70,7 +70,15 @@ async function groqJSON(key, messages, { maxTokens = 2500, temperature = 0.3, ef
           e.status = r.status; e.failed = d.error && d.error.failed_generation;
           throw e;
         }
-        const out = parseJSON(d.choices[0].message.content);
+        const ch = (d.choices || [])[0] || {};
+        let out;
+        try { out = parseJSON(ch.message && ch.message.content); } catch (pe) {
+          // gpt-oss thinks before it answers, and the thinking counts toward max_tokens
+          const e = new Error(pe.message + (ch.finish_reason === 'length' ? ' (it ran out of room before finishing)' : ''));
+          e.cut = ch.finish_reason === 'length';
+          throw e;
+        }
+        if (lastErr) log(`  answered by ${model}`);
         used = model;
         return out;
       } catch (e) {
@@ -96,6 +104,12 @@ async function groqJSON(key, messages, { maxTokens = 2500, temperature = 0.3, ef
           continue;
         }
         if (extra && /reason|parameter|property|support/i.test(msg)) { extra = null; continue; }
+        // an answer that was cut off (or broken JSON, which is usually the same thing): once, try again with all the room the limit allows
+        if (!bumped && (e.cut || /(generate|validate) JSON|ran out of room|no JSON/i.test(msg))) {
+          const room = TPM - inTokens - 200;
+          bumped = true;
+          if (room > max + 200) { max = Math.min(room, Math.round(max * 1.5)); log(`  trying again with more room for the answer (${max} tokens)`); continue; }
+        }
         if (json) { json = false; continue; } // JSON mode trouble: ask for plain text and pull the JSON out of it
         break;
       }

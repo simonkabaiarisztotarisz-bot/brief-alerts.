@@ -194,8 +194,11 @@ async function photoPool(sources, ideas) {
     for (const s of sources) { const u = (s.images || [])[0] || s.image; if (u) add({ url: u, credit: s.outlet }); }
     for (const s of sources) for (const u of (s.images || []).slice(1)) add({ url: u, credit: s.outlet });
   }
-  if (CFG.useFreePhotos) for (const term of (ideas || []).slice(0, 3)) {
-    try { for (const p of await commonsPhotos(term, 2)) add(p); } catch (e) { log(`  no free photos for "${term}": ${e.message}`); }
+  if (CFG.useFreePhotos) {
+    if (!(ideas || []).length) log('  the AI gave no photo search terms');
+    for (const term of (ideas || []).slice(0, 3)) {
+      try { const got = await commonsPhotos(term, 2); got.forEach(add); log(`  free photos for "${term}": ${got.length}`); } catch (e) { log(`  no free photos for "${term}": ${e.message}`); }
+    }
   }
   return pool.slice(0, 14);
 }

@@ -3,24 +3,24 @@
 const { groqJSON } = require('./groq');
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 // how much article text the AI gets (free Groq accounts allow about 8,000 tokens per request)
-const SRC_CHARS = Number(process.env.SOURCE_CHARS) || 9500;
+const SRC_CHARS = Number(process.env.SOURCE_CHARS) || 7500;
 
 // what each slide is for, in order, so the post reads like a short explainer
 const SLIDE_PLAN = {
-  A: `Slide 1 (title, sub): the hook and the single most important fact.
-Slide 2 (s2_title, s2_sub, s2_points): what happened, in order: who did what, where, when and how. Then the background or cause that explains it.
-Slide 3 (stats): 4 numbers that add NEW detail. Don't reuse a number already on slide 2.
-Slide 4 (next): what happens next: dates, votes, deadlines or decisions the sources mention.
+  A: `Slide 1 (title, sub): the hook: the most surprising fact, said so the reader wants to know more.
+Slide 2 (s2_title, s2_sub, s2_points): the story in order: what happened, who, where, when, then what caused it. Each point leads into the next.
+Slide 3 (stats): 4 numbers that show how big this is. Each label says what the number means (out of how many, compared to what, or what it led to). Don't reuse a number from slide 2.
+Slide 4 (next): where the story goes from here: the next dates, votes, deadlines or decisions in the sources.
 Unused keys (kicker, kicker_text, s4_title, s4_points, two, unknown) can be empty.`,
-  B: `Slide 1 (title, kicker, kicker_text): the hook, then kicker_text answers the kicker question with the core facts: who, what, where, when.
-Slide 2 (s2_title, s2_points): the key details and the background or cause that explains it. Nothing already said on slide 1.
-Slide 3 (stats): 4 numbers that add NEW detail. Don't reuse a number from slides 1-2.
-Slide 4 (s4_title, s4_points): why it matters: who is affected and what changes, with specifics from the sources.
+  B: `Slide 1 (title, kicker, kicker_text): the hook, then kicker_text answers the kicker question: what happened, who, where, when.
+Slide 2 (s2_title, s2_points): how it happened and why: the cause and the background that makes it make sense. Nothing already said on slide 1.
+Slide 3 (stats): 4 numbers that show how big this is. Each label says what the number means (out of how many, compared to what, or what it led to). Don't reuse a number from slides 1-2.
+Slide 4 (s4_title, s4_points): why it matters: who is affected and what changes for them.
 Unused keys (sub, s2_sub, two, next, unknown) can be empty.`,
   C: `Slide 1 (title, sub): the hook. The title can be a little longer (max 9 words), like "Washington, D.C. Shooting: What Happened in Logan Circle?".
-Slide 2 (s2_title, s2_points, max 3): what happened: the core facts, who, where, when, how.
-Slide 3 (two): two sides, two key players, or "The good news" / "The catch". Each side gets facts NOT already on slide 2: what they said, did or want, and why.
-Slide 4 (unknown): the real open questions the sources raise (what investigators, officials or experts still don't know).
+Slide 2 (s2_title, s2_points, max 3): the story in order: what happened, who, where, when, then how or why. Each point leads into the next.
+Slide 3 (two): the two sides of what slide 2 described: two key players, cause and effect, or "The good news" / "The catch". New facts only: what each side said, did or wants, and why.
+Slide 4 (unknown): the open questions that follow from slides 2-3 (what investigators, officials or experts still don't know).
 Unused keys (kicker, kicker_text, s2_sub, stats, s4_title, s4_points, next) can be empty.`,
 };
 
@@ -31,10 +31,10 @@ HOOKS: hook phrases like "BREAKING", "JUST IN", "Here's what you need to know", 
 Use the exact words people are searching for (the trending keywords you are given) on the slides and in the caption, because Instagram ranks posts by those words.
 
 WHAT MAKES A GOOD POST:
-- Every line gives the reader a specific fact from the sources: a name, place, number, date, what someone said, a cause or a consequence. Never write empty lines like "This is a big deal", "Tensions are rising", "The world is watching", "Experts are concerned", "This could change everything" or "Only time will tell".
-- No repeats. Each fact or idea appears ONCE on the slides. Don't restate the title or the first slide in later slides, don't reuse a number or a quote on another slide, and don't say the same thing again in different words.
-- A logical order, like a short explainer: what happened, then the key details, then the background or cause that explains it, then why it matters and who it affects, then what happens next or what is still unknown. Each slide builds on the one before.
-- Go one step deeper than a headline. For the important facts, add the "because" or "which means" that the sources give, so the reader understands why, not just what.
+- It tells ONE story. First write "angle": the story in one sentence (what happened and why it matters). Every slide moves that story forward, and each slide answers the question a reader would have after the one before (What happened? How? Why? So what? What now?). Read together, the slides feel like one short explainer, not a list of separate facts.
+- Facts in context: every number or fact comes with what it means, from the sources: out of how many, compared to what, what caused it or what it led to. "8% inflation" means little alone; "8% inflation, the highest in 40 years" tells the reader why it matters.
+- Every line gives the reader something specific from the sources: a name, place, number, date, what someone said, a cause or a consequence. Never write empty lines like "This is a big deal", "Tensions are rising", "The world is watching", "Experts are concerned" or "Only time will tell".
+- No repeats. Each fact or idea appears ONCE on the slides. Don't restate the title or the first slide later, don't reuse a number or a quote, and don't say the same thing again in different words.
 
 STRICT RULES:
 - Use ONLY facts stated in the SOURCES. Never add facts, names, numbers or background from your own memory.
@@ -66,6 +66,7 @@ In titles, put *asterisks* around the 1-2 words that should be yellow. In bullet
 
 Return JSON with exactly these keys:
 {
+ "angle": "the story in one sentence: what happened and why it matters. It isn't shown; every slide should serve it",
  "title": "scroll-stopping cover headline, 2-5 words, max 32 characters, with the main keyword, e.g. \\"Hundreds Coming *Home*\\", \\"Jensen Huang Is *Back*\\", \\"TikTok Just *Changed*\\"",
  "sub": "one short hook line under the title, max 12 words, e.g. \\"Here's what you need to know\\" style or the key fact",
  "kicker": "1-2 words ending in ? that the first card answers, e.g. \\"HOW?\\", \\"WHAT HAPPENED?\\", \\"WHY?\\"",
@@ -73,7 +74,7 @@ Return JSON with exactly these keys:
  "s2_title": "2-4 word title for the main facts slide, e.g. \\"The *Swap*\\"",
  "s2_sub": "one short line under it, max 10 words, e.g. \\"what came out of today's talks in *Abu Dhabi*\\"",
  "s2_points": ["3-4 bullet points, max 26 words each, each one a different specific fact (with its why or which-means when the sources give it)"],
- "stats": [{"value": "a number about this story from the sources, max 8 characters, e.g. \\"1,000\\", \\"98.3%\\", \\"$165.05\\"", "label": "what the number means, max 10 words, saying exactly what the sources say about it"}],
+ "stats": [{"value": "a number about this story from the sources, max 8 characters, e.g. \\"1,000\\", \\"98.3%\\", \\"$165.05\\"", "label": "what the number means for this story (out of how many, compared to what, or what it caused), max 10 words, saying exactly what the sources say"}],
  "s4_title": "2-4 word title, e.g. \\"Why It *Matters*\\"",
  "s4_points": ["2-3 bullet points on who it affects and what it changes, max 26 words each, with specifics from the sources"],
  "two": [{"title": "2-4 words", "text": "1-2 sentences, max 35 words, with what this side said, did or wants"}, {"title": "...", "text": "..."}],
@@ -83,7 +84,7 @@ Return JSON with exactly these keys:
  "hashtags": ["5 hashtags: 2 broad like #worldnews #news and 3 specific to this story"],
  "photo_ideas": ["2-3 search terms for real camera photos of the people, places, buildings or objects in this story: a person's full name or a named place, e.g. \\"Embassy of Germany in Kyiv\\", \\"Atacama geoglyphs\\", \\"The Pentagon\\". Not charts, maps, satellite views or abstract ideas."]
 }
-stats: exactly 4 numbers about this story itself (how many, how much, how far, how long). Each label must match what the sources say about that number (same names, same mission, same place). Never use numbers from side topics or background the article mentions in passing, and skip years unless the year itself is the news. If the sources don't have 4 numbers like that, return []. The post then skips the numbers slide, which is better than filler.
+stats: exactly 4 numbers about this story itself (how many, how much, how far, how long). Each label must match what the sources say about that number (same names, same mission, same place). Numbers that show this story's scale are good (like a country's total when part of it was hit), but never use numbers about a different event, mission or old record the article mentions in passing, and skip years unless the year itself is the news. If the sources don't have 4 numbers like that, return []. The post then skips the numbers slide, which is better than filler.
 two: two sides, two key people or groups, or "The good news" / "The catch". [] if it doesn't fit.
 next: 2-3 items, only if the sources say what happens next. unknown: only what the sources say is unclear, or obvious open questions.
 
@@ -113,7 +114,7 @@ const badNumbers = (text, ok) => [...numbersIn(text)].filter(n => !ok.has(n));
 function allText(copy) {
   const parts = [];
   const walk = (v, k) => {
-    if (k === 'hashtags' || k === 'photo_ideas') return;
+    if (k === 'hashtags' || k === 'photo_ideas' || k === 'angle') return;
     if (typeof v === 'string') parts.push(v);
     else if (Array.isArray(v)) v.forEach(x => walk(x));
     else if (v && typeof v === 'object') Object.entries(v).forEach(([kk, vv]) => walk(vv, kk));
@@ -129,6 +130,7 @@ const list = (v, max = 4, len = 260) => (Array.isArray(v) ? v : []).map(x => str
 function normalize(c) {
   c = c || {};
   const out = {
+    angle: str(c.angle, 240),
     title: str(c.title, 70), sub: str(c.sub, 120), kicker: str(c.kicker, 20) || 'HOW?',
     kicker_text: list(c.kicker_text, 3, 220),
     s2_title: str(c.s2_title, 50) || 'What *Happened*', s2_sub: str(c.s2_sub, 90), s2_points: list(c.s2_points, 4),
@@ -227,7 +229,7 @@ async function writePost(key, story, sources, template) {
   const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', dateStyle: 'long' });
   const ok = numbersIn(sources.map(s => s.title + '\n' + s.text).join('\n') + '\n' + story.headline + '\n' + (story.summary || ''));
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: writePrompt(story, sources, template, today) }];
-  let copy = normalize(await groqJSON(key, messages, { maxTokens: 2800, temperature: 0.4 }));
+  let copy = normalize(await groqJSON(key, messages, { maxTokens: 3600, temperature: 0.4 }));
 
   // 1) numbers that aren't in the articles  2) a second AI read-through against the sources (facts, repeats, vague lines, order)
   const problems = [], style = [];
@@ -239,19 +241,19 @@ async function writePost(key, story, sources, template) {
     const review = await groqJSON(key, [
       { role: 'system', content: 'You are a careful fact-checker for a teen news account. Return JSON only.' },
       { role: 'user', content: `STORY: ${story.headline}\n\nSOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nCheck every statement in the post against the sources. List each statement that is wrong, not supported by the sources, misleading, unfair, or names someone the sources don't name. Ignore style.
-Then check each item in "stats": find the sentence in the sources with that number. A stat is bad if its label says something different from that sentence (a different name, mission, place or date), or if it is about a side topic or background instead of the story itself.
+Then check each item in "stats": find the sentence in the sources with that number. A stat is bad if its label says something different from that sentence (a different name, mission, place or date), or if it is about a different event instead of this story (numbers that show this story's scale are fine).
 Then check the writing (only these slide keys are shown: ${Object.keys(SLIDE_FIELDS[template] || SLIDE_FIELDS.A).join(', ')}):
 - "repeats": every line that repeats a fact or idea already said earlier on the slides, even in different words. Quote the later line exactly.
 - "vague": every line with no specific fact in it (general statements like "this raises tensions" or "experts are watching"). Quote it exactly.
-- "order": one short note if the slides jump around instead of going what happened, then details, then background, then why it matters, then what's next. "" if the order is fine.
-Return {"problems": ["short description", ...], "bad_stats": ["the value of each bad stat"], "repeats": ["..."], "vague": ["..."], "order": ""}. Use [] for an empty list.` },
+- "flow": one short note if the post reads like a list of separate facts instead of one story (each slide should follow from the one before), or if numbers are given without saying what they mean. "" if it reads well.
+Return {"problems": ["short description", ...], "bad_stats": ["the value of each bad stat"], "repeats": ["..."], "vague": ["..."], "flow": ""}. Use [] for an empty list.` },
     ], { maxTokens: 1500, temperature: 0, effort: 'medium' });
     for (const p of (Array.isArray(review.problems) ? review.problems : []).slice(0, 8)) problems.push(str(p, 300));
     const quotes = (v) => (Array.isArray(v) ? v : []).map(x => str(x, 200)).filter(Boolean).slice(0, 6);
-    const rep = quotes(review.repeats), vague = quotes(review.vague), order = str(review.order, 200);
+    const rep = quotes(review.repeats), vague = quotes(review.vague), flow = str(review.flow || review.order, 200);
     if (rep.length) style.push(`These lines repeat something already said on the slides: ${rep.map(x => `"${x}"`).join('; ')}. Replace each with a NEW specific fact from the sources that isn't anywhere else in the post, or remove it.`);
     if (vague.length) style.push(`These lines are too general: ${vague.map(x => `"${x}"`).join('; ')}. Replace each with a specific fact from the sources (who, what, where, when, how many, why), or remove it.`);
-    if (order) style.push(`Order: ${order}. Reorder so it goes what happened, then details, then background, then why it matters, then what's next.`);
+    if (flow) style.push(`Flow: ${flow}. Make the slides tell one story: each slide answers what the reader would ask after the one before (what happened, how, why, so what, what now), and each number says what it means, using the sources.`);
     // one wrong or off-topic number takes out the whole numbers slide (it needs 4 good ones)
     const flagged = (Array.isArray(review.bad_stats) ? review.bad_stats : []).map(v => str(v && typeof v === 'object' ? v.value : v, 40)).filter(Boolean);
     if (flagged.length && copy.stats.length) {
@@ -267,7 +269,7 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
     log(`  fixing ${problems.length} fact problem(s) and ${style.length} writing problem(s): ${[...problems, ...style].join(' | ').slice(0, 300)}`);
     try {
       copy = normalize(await groqJSON(key, [{ role: 'system', content: SYSTEM },
-        { role: 'user', content: `SOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nSLIDE PLAN:\n${SLIDE_PLAN[template] || SLIDE_PLAN.A}\n\nFix these problems and return the full corrected post as JSON with exactly the same keys. Only use facts from the sources. Every line must add something new.\n- ${[...problems, ...style].join('\n- ')}` }],
+        { role: 'user', content: `SOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nSLIDE PLAN:\n${SLIDE_PLAN[template] || SLIDE_PLAN.A}\n\nFix these problems and return the full corrected post as JSON with exactly the same keys. Only use facts from the sources. Every line must add something new, and the slides must read as one story.\n- ${[...problems, ...style].join('\n- ')}` }],
       { maxTokens: 2800, temperature: 0.2 }));
     } catch (e) { log('  could not fix: ' + e.message); }
   }
