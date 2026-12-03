@@ -1,33 +1,9 @@
 // Writes the slide text + caption with Groq, then checks it against the articles.
 'use strict';
+const { groqJSON } = require('./groq');
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-const MODELS = (process.env.POST_MODELS || 'openai/gpt-oss-120b,llama-3.3-70b-versatile').split(',').map(s => s.trim()).filter(Boolean);
-
-async function groqJSON(key, messages, { maxTokens = 3000, temperature = 0.3 } = {}) {
-  let lastErr;
-  for (const model of MODELS) {
-    for (const extras of (/gpt-oss/.test(model) ? [true, false] : [false])) {
-      try {
-        const body = { model, temperature, max_tokens: maxTokens, response_format: { type: 'json_object' }, messages };
-        if (extras) Object.assign(body, { reasoning_effort: 'medium', include_reasoning: false, max_tokens: maxTokens + 4000 });
-        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-          body: JSON.stringify(body), signal: AbortSignal.timeout(120000),
-        });
-        const d = await r.json();
-        if (d.error) throw new Error(d.error.message);
-        const txt = String(d.choices[0].message.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-        return JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
-      } catch (e) {
-        lastErr = e;
-        log(`  AI (${model}${extras ? '' : ', plain'}) failed: ${e.message.slice(0, 160)}`);
-        if (extras && !/reason|parameter|property|support/i.test(e.message)) break; // only retry plain for setting errors
-      }
-    }
-  }
-  throw new Error('the AI could not write the post (' + (lastErr ? lastErr.message.slice(0, 120) : 'unknown') + ')');
-}
+// how much article text the AI gets (free Groq accounts allow about 8,000 tokens per request)
+const SRC_CHARS = Number(process.env.SOURCE_CHARS) || 10500;
 
 const TEMPLATE_NOTES = {
   A: 'This post uses: title, sub, s2_title, s2_sub, s2_points, stats, next. (Other keys are still required but unused.)',
@@ -50,7 +26,7 @@ STRICT RULES:
 Return JSON only.`;
 
 function writePrompt(story, sources, template, today) {
-  const src = sources.map((s, i) => `SOURCE ${i + 1}: ${s.outlet}\nHeadline: ${s.title}\n${s.text.slice(0, Math.floor(13000 / sources.length))}`).join('\n\n---\n\n');
+  const src = sources.map((s, i) => `SOURCE ${i + 1}: ${s.outlet}\nHeadline: ${s.title}\n${s.text.slice(0, Math.floor(SRC_CHARS / sources.length))}`).join('\n\n---\n\n');
   const trend = (story.trending || []).slice(0, 3).map(t => `"${t.term}"${t.traffic ? ` (${t.traffic.toLocaleString('en-US')}+ searches)` : ''}`);
   const keys = [...new Set([...(story.trending || []).map(t => t.term), ...(story.keywords || [])])].slice(0, 5);
   return `Today is ${today}.
@@ -165,27 +141,27 @@ async function writePost(key, story, sources, template) {
   const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', dateStyle: 'long' });
   const ok = numbersIn(sources.map(s => s.title + '\n' + s.text).join('\n') + '\n' + story.headline + '\n' + (story.summary || ''));
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: writePrompt(story, sources, template, today) }];
-  let copy = normalize(await groqJSON(key, messages, { maxTokens: 3000, temperature: 0.4 }));
+  let copy = normalize(await groqJSON(key, messages, { maxTokens: 2800, temperature: 0.4 }));
 
   // 1) numbers that aren't in the articles  2) a second AI read-through against the sources
   const problems = [];
   const bad = badNumbers(allText(copy), ok);
   if (bad.length) problems.push(`These numbers are not in the sources: ${bad.join(', ')}. Remove them or use the exact numbers from the sources.`);
+  const srcShort = sources.map((s, i) => `SOURCE ${i + 1}: ${s.outlet}\n${s.text.slice(0, Math.floor(8000 / sources.length))}`).join('\n\n');
   try {
-    const srcShort = sources.map((s, i) => `SOURCE ${i + 1}: ${s.outlet}\n${s.text.slice(0, Math.floor(11000 / sources.length))}`).join('\n\n');
     const review = await groqJSON(key, [
       { role: 'system', content: 'You are a careful fact-checker for a teen news account. Return JSON only.' },
       { role: 'user', content: `SOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nCheck every statement in the post against the sources. List each statement that is wrong, not supported by the sources, misleading, unfair, or names someone the sources don't name. Ignore style. Return {"problems": ["short description", ...]} or {"problems": []} if everything checks out.` },
-    ], { maxTokens: 1200, temperature: 0 });
+    ], { maxTokens: 900, temperature: 0 });
     for (const p of (Array.isArray(review.problems) ? review.problems : []).slice(0, 8)) problems.push(str(p, 300));
   } catch (e) { log('  fact check step failed: ' + e.message); }
 
   if (problems.length) {
     log(`  fixing ${problems.length} problem(s): ${problems.join(' | ').slice(0, 300)}`);
     try {
-      copy = normalize(await groqJSON(key, [...messages, { role: 'assistant', content: JSON.stringify(copy) },
-        { role: 'user', content: `Fix these problems and return the full corrected JSON with the same keys. Only use facts from the sources.\n- ${problems.join('\n- ')}` }],
-      { maxTokens: 3000, temperature: 0.2 }));
+      copy = normalize(await groqJSON(key, [{ role: 'system', content: SYSTEM },
+        { role: 'user', content: `SOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nFix these problems and return the full corrected post as JSON with exactly the same keys. Only use facts from the sources.\n- ${problems.join('\n- ')}` }],
+      { maxTokens: 2800, temperature: 0.2 }));
     } catch (e) { log('  could not fix: ' + e.message); }
   }
   const stillBad = badNumbers(allText(copy), ok);

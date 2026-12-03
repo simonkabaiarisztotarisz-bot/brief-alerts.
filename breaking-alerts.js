@@ -28,6 +28,7 @@
 'use strict';
 const fs = require('fs');
 const http = require('http');
+const { groqJSON } = require('./insta/groq');
 
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
 const CONFIG = {
@@ -170,22 +171,12 @@ Answer with JSON only:
  "hook": "opening line for a short news video, max 12 words, accurate, no clickbait",
  "viral": 1-10 (how likely teens on Instagram and TikTok are to share, comment on or search this: surprising moments, famous people, tech, money, school, sports stars, internet culture and things that affect daily life score high; routine politics, dry statistics and far-away local news score low),
  "keywords": ["2-4 short search terms people would type to find this story"]}`;
-  for (const model of ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant']) {
-    try {
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${CONFIG.groqKey}` },
-        body: JSON.stringify({ model, temperature: 0.1, max_tokens: 600, response_format: { type: 'json_object' }, messages: [{ role: 'user', content: prompt }] }),
-      });
-      const d = await r.json();
-      if (d.error) { log(`AI (${model}) error: ${d.error.message}`); continue; }
-      const txt = String(d.choices[0].message.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
-      const j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
-      return { same: j.same_event !== false, score: Number(j.importance) || 0, viral: Number(j.viral) || 0, headline: String(j.headline || ''), summary: String(j.summary || ''), hook: String(j.hook || ''),
-        keywords: (Array.isArray(j.keywords) ? j.keywords : []).map(k => String(k).slice(0, 40)).filter(Boolean).slice(0, 4) };
-    } catch (e) { log(`AI (${model}) failed: ${e.message}`); }
-  }
-  return null;
+  try {
+    // insta/groq.js picks a Groq model that still exists and handles Groq's rate limits
+    const j = await groqJSON(CONFIG.groqKey, [{ role: 'user', content: prompt }], { maxTokens: 1200, temperature: 0.1 });
+    return { same: j.same_event !== false, score: Number(j.importance) || 0, viral: Number(j.viral) || 0, headline: String(j.headline || ''), summary: String(j.summary || ''), hook: String(j.hook || ''),
+      keywords: (Array.isArray(j.keywords) ? j.keywords : []).map(k => String(k).slice(0, 40)).filter(Boolean).slice(0, 4) };
+  } catch (e) { log('AI check failed:', e.message); return null; }
 }
 
 // ── Sending alerts ────────────────────────────────────────────────

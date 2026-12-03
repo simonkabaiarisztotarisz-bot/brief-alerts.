@@ -40,6 +40,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { gatherSources, fetchImage } = require('./sources');
 const { writePost, buildCaption, groqJSON } = require('./writer');
+const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
 const { publishCarousel, whoAmI } = require('./instagram');
@@ -324,9 +325,10 @@ async function runCheck() {
   if (!CFG.groqKey) bad('GROQ_API_KEY is missing');
   else {
     try {
-      const r = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${CFG.groqKey}` } });
-      r.ok ? ok('Groq key works') : bad(`Groq key was rejected (${r.status})`);
-    } catch (e) { bad('Could not reach Groq: ' + e.message); }
+      const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: 'Reply with exactly this JSON: {"ok": true}' }], { maxTokens: 400, temperature: 0 });
+      const backups = (await pickModels(CFG.groqKey)).filter(m => m !== usedModel());
+      r && r.ok === true ? ok(`Groq AI works (model ${usedModel()}${backups.length ? ', backups: ' + backups.join(', ') : ''})`) : bad('Groq answered, but not in the right format');
+    } catch (e) { bad('Groq AI problem: ' + e.message); }
   }
   let dc = null;
   if (!CFG.botToken) bad('DISCORD_BOT_TOKEN is missing');
@@ -346,9 +348,10 @@ async function runCheck() {
   if (!repo) warn('Not running in GitHub Actions, so the picture upload can only be tested there');
   else {
     try {
-      const r = await fetch(`https://api.github.com/repos/${repo}`);
-      if (r.ok && !(await r.json()).private) ok('Repo is public, so Instagram can download the slides');
-      else bad('Repo looks private. Instagram can only download the slides from a public repo (Settings → General → Change visibility).');
+      // the same kind of link Instagram downloads the slides from
+      const r = await fetch(`https://raw.githubusercontent.com/${repo}/${process.env.GITHUB_SHA || 'main'}/package.json`, { method: 'HEAD' });
+      if (r.ok) ok('Repo is public, so Instagram can download the slides');
+      else bad(`Instagram can't download files from this repo (GitHub said ${r.status}). The repo has to be public (Settings → General → Change visibility).`);
     } catch (e) { warn('Could not check the repo: ' + e.message); }
   }
   const text = '**Brief Instagram setup check**\n' + out.join('\n');
@@ -364,7 +367,7 @@ async function main() {
   // Used by the GitHub workflow to decide whether to install the slide maker this run
   if (ARGS.has('--needs-render')) {
     const waiting = freshQueue(I).length > 0 || scoutDue(I);
-    const yes = !!CFG.url || CFG.mode === 'sample' || (!!CFG.botToken && !!CFG.groqKey && waiting && !whyNotDraft(I));
+    const yes = CFG.mode !== 'check' && (!!CFG.url || CFG.mode === 'sample' || (!!CFG.botToken && !!CFG.groqKey && waiting && !whyNotDraft(I)));
     console.log('render=' + (yes ? 'true' : 'false'));
     return;
   }
