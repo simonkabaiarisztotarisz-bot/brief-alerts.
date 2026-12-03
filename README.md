@@ -13,6 +13,11 @@
    - a second AI pass checks it against the articles, and every number is checked automatically (numbers that aren't in the articles get taken out)
    - it makes the slides in the next template: **A** (swap style) → **B** (newspaper style) → **C** (D.C. style) → A …
 3. A preview shows up in your Discord channel with ✅ and ❌ under it. Tap ✅ and it posts to Instagram within about 5–15 minutes. Tap ❌ to skip it.
+4. **Something to fix first?** Anyone in the channel can reply to the preview:
+   - say what to change in plain words ("take out the Moon part", "make the title shorter") and the AI redoes the post, still using only facts from the articles
+   - or make the change yourself: `"old words" -> "new words"` (one per line) swaps words on the slides and in the caption, and `caption: your caption` replaces the whole caption
+
+   The updated version shows up as a new preview within about 5 minutes. Tap ✅ on the new version to post it. Reply `help` to a preview to see these options in Discord. If `DISCORD_APPROVER_IDS` is set, only those people can approve or change posts.
 
 Limits: 2 posts a day max, at least 3 hours apart, only between 7 AM and 11 PM Eastern. Previews you don't answer expire after 12 hours.
 
@@ -32,6 +37,7 @@ The repo has to stay **public**. Instagram downloads the slides from it, and pub
 2. Click **Bot** on the left → **Reset Token** → copy it. This is your `DISCORD_BOT_TOKEN`. Don't share it.
 3. Click **OAuth2** → **URL Generator** → check **bot**. Under bot permissions check: View Channels, Send Messages, Attach Files, Embed Links, Add Reactions, Read Message History. Open the link at the bottom and add the bot to your server.
 4. In Discord: User Settings → Advanced → turn on **Developer Mode**. Right-click the channel where you want the previews → **Copy Channel ID**. This is your `DISCORD_CHANNEL_ID`.
+5. Optional: on the **Bot** page, turn on **Message Content Intent**. The bot can read replies to its previews without it as long as the reply keeps the @ mention on (Discord's default). With it on, replies always work.
 
 ### Step 3: Get the Instagram token
 1. Go to developers.facebook.com → **My Apps** → **Create App**. Pick the use case for managing messaging and content on Instagram.
