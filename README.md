@@ -18,8 +18,9 @@
    - or make the change yourself: `"old words" -> "new words"` (one per line) swaps words on the slides and in the caption, and `caption: your caption` replaces the whole caption
 
    The updated version shows up as a new preview within about 5 minutes. Tap ✅ on the new version to post it. Reply `help` to a preview to see these options in Discord. If `DISCORD_APPROVER_IDS` is set, only those people can approve or change posts.
+5. **Need a post taken down?** Reply `delete` to the bot's "Posted on Instagram" message, or send `delete` with the post's Instagram link (works for any post on the account). The bot asks you to confirm: tap 🗑️ on its message, and the post is deleted within about 5 minutes. If nobody taps 🗑️ within 2 hours, nothing happens. Replying `delete` to a draft that isn't posted yet just skips it. Deleting needs a token with the `instagram_manage_contents` permission (step 3).
 
-Limits: 2 posts a day max, at least 3 hours apart, only between 7 AM and 11 PM Eastern. Previews you don't answer expire after 12 hours.
+Limits: 2 posts a day max, at least 3 hours apart, only between 7 AM and 11 PM Eastern. Deleted posts don't count. Previews you don't answer expire after 12 hours.
 
 The slides use the article's main photo with a "Photo via outlet" credit (for example "Photo via NPR"). If there's no usable photo, the photo spot shows the built-in yellow art instead.
 
@@ -46,6 +47,7 @@ The repo has to stay **public**. Instagram downloads the slides from it, and pub
    - If it asks you to accept a tester invite first: on instagram.com go to Settings → Apps and websites → Tester invites → Accept, then try again.
    - The account has to be public and professional (you already switched it to Creator).
 4. The app can stay in development mode. You're only posting to your own account.
+5. For deleting posts from Discord, the token also needs the `instagram_manage_contents` permission, and it has to be a Facebook-login token (starts with EAA). Run **mode = check** (step 6) to see if yours can delete.
 
 ### Step 4: Add the secrets
 On GitHub: your repo → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**. Add:
@@ -67,7 +69,7 @@ The "Refresh Instagram token" workflow then renews the token on the 1st and 15th
 
 ### Step 6: Test it
 Go to the **Actions** tab → **Breaking news alerts + Instagram posts** → **Run workflow**:
-- **mode = check**: posts a checklist in your Discord channel showing which keys work.
+- **mode = check**: posts a checklist in your Discord channel showing which keys work, and whether the bot can delete posts.
 - **mode = sample**: sends a sample post (the Ghana malaria story) to Discord. Tap ✅ to test approvals. A sample never gets posted.
 - **mode = trend**: the bot looks for a trending story right now (instead of waiting for its 2-hour check) and sends you a draft if one fits. This is the real thing: the bot picks the story and writes it.
 - **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick.
