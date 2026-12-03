@@ -16,13 +16,14 @@
 4. **Something to fix first?** Anyone in the channel can reply to the preview:
    - say what to change in plain words ("take out the Moon part", "make the title shorter") and the AI redoes the post, still using only facts from the articles
    - or make the change yourself: `"old words" -> "new words"` (one per line) swaps words on the slides and in the caption, and `caption: your caption` replaces the whole caption
+   - pictures: "add pictures" or "different photo" uses other photos the bot found for the story, or attach your own picture to the reply (add "slide 2" to put it on slide 2)
 
    The updated version shows up as a new preview within about 5 minutes. Tap ✅ on the new version to post it. Reply `help` to a preview to see these options in Discord. If `DISCORD_APPROVER_IDS` is set, only those people can approve or change posts.
 5. **Need a post taken down?** Reply `delete` to the bot's "Posted on Instagram" message, or send `delete` with the post's Instagram link (works for any post on the account). The bot asks you to confirm: tap 🗑️ on its message, and the post is deleted within about 5 minutes. If nobody taps 🗑️ within 2 hours, nothing happens. Replying `delete` to a draft that isn't posted yet just skips it. Deleting needs a token with the `instagram_manage_contents` permission (step 3).
 
 Limits: 2 posts a day max, at least 3 hours apart, only between 7 AM and 11 PM Eastern. Deleted posts don't count. Previews you don't answer expire after 12 hours.
 
-The slides use the article's main photo with a "Photo via outlet" credit (for example "Photo via NPR"). If there's no usable photo, the photo spot shows the built-in yellow art instead.
+The slides use real photos with a "Photo via ..." credit on each: first the articles' own photos (for example "Photo via NPR"), then free photos from Wikimedia Commons of the places, people and buildings in the story (credited in the caption, as their licenses ask). Templates A and B have one photo (the cover); template C has five (the cover, slide 2, both boxes on the "two sides" slide and the circle on the last slide). A spot with no usable photo shows the built-in yellow art instead. To change pictures, reply to the draft: "add pictures" or "different photo", or attach your own picture (add "slide 2" to put it on slide 2).
 
 ---
 
@@ -92,7 +93,8 @@ Repo → Settings → Secrets and variables → Actions → **Variables** tab �
 | `MAX_DRAFTS_PER_DAY` | 4 | most previews it sends you in a day |
 | `DRAFT_EXPIRE_HOURS` | 12 | how long a preview waits for your ✅ |
 | `DISCORD_APPROVER_IDS` | anyone | your Discord user ID (comma list for more people) so only you can approve |
-| `USE_ARTICLE_PHOTOS` | true | false = always use the built-in art instead of news photos |
+| `USE_ARTICLE_PHOTOS` | true | false = don't use the news articles' photos |
+| `USE_FREE_PHOTOS` | true | false = don't add free Wikimedia Commons photos of the places and people in the story |
 | `AUTO_POST` | false | true = post without waiting for ✅ (you can still ❌ within 5 minutes) |
 | `AI_LABEL` | false | true = adds Instagram's "AI info" label to posts |
 
@@ -100,7 +102,7 @@ Any of these can be temporary: add `until` and a date, like `0 until 2026-12-03`
 
 ## Good to know
 - **Music and Stories can't be done by the API.** Instagram doesn't let apps add songs or post Stories, so posts go up without music.
-- **Photos:** news photos belong to the outlet or photographer. A credit line isn't permission, so an outlet can ask Instagram to take a post down. If that becomes a problem, set `USE_ARTICLE_PHOTOS` to false.
+- **Photos:** news photos belong to the outlet or photographer. A credit line isn't permission, so an outlet can ask Instagram to take a post down. If that becomes a problem, set `USE_ARTICLE_PHOTOS` to false and the bot will only use free Wikimedia Commons photos (those are fine to use with the credit line the bot adds).
 - **Still read the preview before you tap ✅**, especially for crime stories. The fact check catches a lot, but not everything.
 - The slide backgrounds are in `insta/templates/`. The Python code that drew them is in `tools/`, in case you want to change the art later.
 - See what a template looks like on your own computer: `npm install`, then `node insta/render.js insta/fixtures/sample-copy.json B out/` (needs Google Chrome installed).
