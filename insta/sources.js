@@ -216,26 +216,38 @@ async function fetchImage(url) {
 
 // Free-to-use photos of a place, person or thing from Wikimedia Commons, for picture spots the articles can't fill.
 // They need a credit line (author + license), which goes in the caption.
+const plain = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const SKIP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'near', 'over', 'its', 'their', 'this', 'that', 'after', 'during', 'about']);
+// "File:Sea temperature anomaly 2015-10.png" -> "sea temperature anomaly": the same kind of picture, just another month
+const photoKey = (title) => plain(title).replace(/^file:/, '').replace(/\.[a-z0-9]+$/, '').replace(/[^\p{L}]+/gu, ' ').trim();
 async function commonsPhotos(term, n = 2) {
   const u = new URL('https://commons.wikimedia.org/w/api.php');
-  const q = { action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrsearch: `${term} filetype:bitmap`, gsrlimit: '10', prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280' };
+  const q = { action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrsearch: `${term} filetype:bitmap`, gsrlimit: '15', prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280' };
   for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
   const r = await fetch(u, { headers: { 'User-Agent': 'BriefNewsBot/1.0 (https://www.instagram.com/brief_world_news/)' }, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('Wikimedia Commons said ' + r.status);
   const d = await r.json();
-  // files whose name has the search words come first (the search also matches long descriptions)
-  const want = String(term).toLowerCase().split(/\W+/).filter(w => w.length > 2);
-  const score = (pg) => want.filter(w => String(pg.title || '').toLowerCase().includes(w)).length;
-  const out = [];
+  // the file's name has to be about the search (at least half the words), not just its long description,
+  // so a search for a flood doesn't bring back a random mountain photo
+  const stem = (w) => (w.length > 5 ? w.replace(/(ing|ed|es|s)$/, '') : w); // "flooding" also finds "flood"
+  const want = [...new Set(plain(term).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !SKIP_WORDS.has(w)).map(stem))];
+  const need = Math.max(1, Math.ceil(want.length / 2));
+  const score = (pg) => want.filter(w => plain(pg.title).includes(w)).length;
+  const out = [], keys = new Set();
   for (const pg of Object.values((d.query && d.query.pages) || {}).sort((a, b) => score(b) - score(a) || (a.index || 0) - (b.index || 0))) {
+    if (score(pg) < need) continue;
     const ii = (pg.imageinfo || [])[0];
-    if (!ii || !/^image\/(jpeg|png)$/.test(ii.mime || '') || ii.width < 900 || ii.height < 500) continue;
-    if (/\b(map|logo|flag|coat of arms|emblem|seal|diagram|chart|graph|icon|symbol|signature|locator|banknote|stamp)\b/i.test(pg.title || '')) continue;
+    // real photos are JPEGs; PNGs on Commons are mostly maps, charts and computer images
+    if (!ii || ii.mime !== 'image/jpeg' || ii.width < 900 || ii.height < 500) continue;
+    if (/\b(maps?|logo|flag|coat of arms|emblem|seal|diagram|chart|graph|icon|symbol|signature|locator|banknote|stamp|satellite|landsat|modis|sentinel|iss-?\d+|anomal(y|ies)|temperatures?|precipitation|rainfall|forecast|projection|simulation|render(ing)?|infographic|poster|screenshot|plot)\b/i.test(pg.title || '')) continue;
+    const key = photoKey(pg.title);
+    if (keys.has(key)) continue;
     const meta = ii.extmetadata || {};
     const license = clean((meta.LicenseShortName || {}).value || '');
     if (!license || /fair use|non-free/i.test(license)) continue;
     const artist = clean((meta.Artist || {}).value || '').slice(0, 60) || 'Unknown author';
-    out.push({ url: ii.thumburl || ii.url, credit: 'Wikimedia Commons', attribution: `${artist} (${license})` });
+    keys.add(key);
+    out.push({ url: ii.thumburl || ii.url, credit: 'Wikimedia Commons', attribution: `${artist} (${license})`, key });
     if (out.length >= n) break;
   }
   return out;

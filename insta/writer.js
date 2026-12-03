@@ -81,7 +81,7 @@ Return JSON with exactly these keys:
  "unknown": ["2-3 things still unknown or unconfirmed, max 20 words each"],
  "caption": "Instagram caption, see below",
  "hashtags": ["5 hashtags: 2 broad like #worldnews #news and 3 specific to this story"],
- "photo_ideas": ["2-3 specific search terms for real photos of the places, people, buildings or objects in this story, e.g. \\"Embassy of Germany in Kyiv\\", \\"Atacama geoglyphs\\", \\"The Pentagon\\". No abstract ideas."]
+ "photo_ideas": ["2-3 search terms for real camera photos of the people, places, buildings or objects in this story: a person's full name or a named place, e.g. \\"Embassy of Germany in Kyiv\\", \\"Atacama geoglyphs\\", \\"The Pentagon\\". Not charts, maps, satellite views or abstract ideas."]
 }
 stats: exactly 4 numbers about this story itself (how many, how much, how far, how long). Each label must match what the sources say about that number (same names, same mission, same place). Never use numbers from side topics or background the article mentions in passing, and skip years unless the year itself is the news. If the sources don't have 4 numbers like that, return []. The post then skips the numbers slide, which is better than filler.
 two: two sides, two key people or groups, or "The good news" / "The catch". [] if it doesn't fit.

@@ -188,7 +188,8 @@ function whyNotDraft(I) {
 // candidates in order: each article's lead photo, the articles' other photos, then free photos of the places/people in the story
 async function photoPool(sources, ideas) {
   const pool = [], seen = new Set();
-  const add = (p) => { if (p && p.url && !seen.has(p.url)) { seen.add(p.url); pool.push(p); } };
+  // p.key = what a free photo shows ("sea temperature anomaly"), so two searches can't bring the same kind of picture twice
+  const add = (p) => { if (p && p.url && !seen.has(p.url) && !(p.key && seen.has('k:' + p.key))) { seen.add(p.url); if (p.key) seen.add('k:' + p.key); pool.push(p); } };
   if (CFG.usePhotos) {
     for (const s of sources) { const u = (s.images || [])[0] || s.image; if (u) add({ url: u, credit: s.outlet }); }
     for (const s of sources) for (const u of (s.images || []).slice(1)) add({ url: u, credit: s.outlet });
