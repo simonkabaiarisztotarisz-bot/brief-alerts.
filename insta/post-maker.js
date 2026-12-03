@@ -42,13 +42,12 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { gatherSources, fetchImage, commonsPhotos, openversePhotos } = require('./sources');
-const { writePost, editPost, buildCaption, groqJSON, normalize, photoSearchTerms, noEmoji } = require('./writer');
+const { writePost, editPost, buildCaption, groqJSON, normalize, photoSearchTerms, noEmoji, complete } = require('./writer');
 const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
 const { publishCarousel, whoAmI, deleteMedia, findMediaByCode, deletePermission } = require('./instagram');
-const { renderPost, canRender, slidesFor, spotsOnSlide, photoPrints, samePhoto, PHOTO_SPOTS, TEMPLATES } = require('./render');
-const LAYOUTS = require('./templates/layouts.json');
+const { renderPost, canRender, slidesFor, slideKinds, spotsOnSlide, photoSpots, photoPrints, samePhoto, TEMPLATES } = require('./render');
 
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
@@ -90,7 +89,7 @@ const CFG = {
   mode: ARGS.has('--check') ? 'check' : ARGS.has('--sample') ? 'sample' : String(process.env.MODE || 'normal').trim().toLowerCase(),
   dry: ARGS.has('--dry'),
 };
-const TEMPLATE_NAMES = { A: 'swap style', B: 'newspaper style', C: 'D.C. style' };
+const TEMPLATE_NAMES = { A: 'swap style', B: 'newspaper style', C: 'D.C. style', D: 'serious headline', E: 'shocker', F: 'twist', G: 'what just happened', H: 'meme' };
 const HOUR = 3600 * 1000;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -125,12 +124,77 @@ const postsToday = (I) => livePosts(I).filter(p => dayKey(p.at) === dayKey()).le
 const draftsToday = (I) => I.drafts.filter(d => !d.sample && dayKey(d.createdAt) === dayKey()).length;
 const lastPostAt = (I) => Math.max(0, ...livePosts(I).map(p => p.at));
 
+// the A-B-C rotation (used for samples, which only have text for A-C)
+const ROTATION = ['A', 'B', 'C'];
 function nextTemplate(I) {
-  const last = [...livePosts(I)].sort((a, b) => b.at - a.at)[0];
-  const base = last ? TEMPLATES.indexOf(last.template) : -1;
-  const waiting = I.drafts.filter(d => !d.sample && (d.status === 'pending' || d.status === 'approved')).length;
-  return TEMPLATES[(base + 1 + waiting) % TEMPLATES.length];
+  const last = [...livePosts(I)].filter(p => ROTATION.includes(p.template)).sort((a, b) => b.at - a.at)[0];
+  const base = last ? ROTATION.indexOf(last.template) : -1;
+  const waiting = I.drafts.filter(d => !d.sample && ROTATION.includes(d.template) && (d.status === 'pending' || d.status === 'approved')).length;
+  return ROTATION[(base + 1 + waiting) % ROTATION.length];
 }
+
+// ── which template fits the story ─────────────────────────────────
+// each template is for one kind of story, and the text is written in that template's voice:
+// stats: long stories with real numbers (A, B), explainer: two sides and open questions (C), serious: calm newspaper
+// headline (D), shock: the jaw-dropper (E), twist: the ironic or surprising one (F), story: a chain of moments (G),
+// meme: a funny or blunt exchange in real quotes (H)
+const FORMATS = { stats: ['A', 'B'], explainer: ['C'], serious: ['D'], shock: ['E'], twist: ['F'], story: ['G'], meme: ['H'] };
+function storyFacts(sources) {
+  const text = sources.map(s => s.text).join('\n');
+  const nums = new Set((text.replace(/(\d),(\d{3})/g, '$1$2').match(/\d+(?:\.\d+)?%?/g) || []).filter(n => !/^(19|20)\d\d$/.test(n)));
+  const quotes = (text.match(/[\u201c"][^\u201c\u201d"]{25,400}[\u201d"]/g) || []).length;
+  return { chars: text.length, numbers: nums.size, quotes, interview: /\b(interview|told (?:reporters|the|npr|cnn|bbc|fox)|in a conversation with|on (?:the )?podcast|asked (?:whether|why|if|about))\b/i.test(text) };
+}
+// without the AI there's no telling what's funny or shocking, so it's the safe choices
+function formatByRules(f) {
+  if (f.chars < 2200) return 'serious';
+  if (f.numbers >= 8 && f.chars >= 3500) return 'stats';
+  return f.chars >= 3500 ? 'explainer' : 'serious';
+}
+// in a group, the template used longest ago (posts and drafts) goes next, so the look changes from post to post
+function templateFor(format, I) {
+  const group = FORMATS[format] || FORMATS.serious;
+  const recent = [...I.posted.map(p => ({ t: p.template, at: p.at })), ...I.drafts.filter(d => !d.sample).map(d => ({ t: d.template, at: d.createdAt || 0 }))].sort((a, b) => b.at - a.at).map(x => x.t);
+  const age = (t) => { const i = recent.indexOf(t); return i < 0 ? Infinity : i; };
+  let best = group[0];
+  for (const t of group) if (age(t) > age(best)) best = t; // never used beats used; a tie keeps the group's order
+  return best;
+}
+async function chooseTemplate(I, story, sources) {
+  const f = storyFacts(sources);
+  let format = '', why = '';
+  if (CFG.groqKey) {
+    try {
+      const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `Brief is a teen news account on Instagram. Each post format is for a different kind of story and has its own voice. Pick the one that fits this story best.
+STORY: ${story.headline}
+START OF THE ARTICLE:
+${sources[0].text.slice(0, 1600)}
+
+ABOUT THE ARTICLES: ${f.chars.toLocaleString('en-US')} characters, ${f.numbers} different numbers, ${f.quotes} direct quotes${f.interview ? ', an interview or someone being asked questions' : ''}.
+
+FORMATS:
+- "meme": something funny, absurd or blunt that someone really said: a comeback, a one-word answer, a wild quote. The post is a setup and a punchline in their exact words. Needs at least 2 direct quotes. Light stories only.
+- "twist": an ironic or surprising story with a twist or an unexpected connection (a coincidence, "you won't believe who", the opposite of what you'd expect).
+- "shock": jaw-dropping news people will react to: a big first, a huge change, a breakthrough, a bold move. One huge headline.
+- "serious": important serious news (politics, conflict, policy, the economy, a death) that a calm, clear newspaper headline tells best.
+- "story": something that unfolds in 3-6 moments or steps (a chain of events, how it happened, a race against time), each easy to show with a photo.
+- "stats": a longer story with at least 4 meaningful numbers (amounts, counts, percentages) that show how big it is.
+- "explainer": a longer, complicated story with two sides or key players and open questions.
+Never pick "meme" or "twist" for deaths, disasters, violence or other tragedies.
+Return JSON: {"format": "meme|twist|shock|serious|story|stats|explainer", "why": "a few words about this story"}` }], { maxTokens: 700, temperature: 0 });
+      if (FORMATS[r && r.format]) { format = r.format; why = String(r.why || '').slice(0, 80); }
+    } catch (e) { log('  could not ask the AI which template fits: ' + e.message); }
+  }
+  if (!format) { format = formatByRules(f); why = 'picked from the article length, numbers and quotes'; }
+  // what each format needs from the articles
+  if (format === 'meme' && f.quotes < 2) { format = 'twist'; why = 'not enough direct quotes for the meme template'; }
+  if (format === 'stats' && f.numbers < 4) { format = f.chars < 2200 ? 'serious' : 'explainer'; why = 'not enough numbers for a stats slide'; }
+  const template = templateFor(format, I);
+  log(`  picked template ${template} (${format}): ${why}`);
+  return { template, why: `${format}: ${why}` };
+}
+// when the text doesn't have what its template needs (3 steps, 2 real quotes), it's written for a one-photo template instead
+const FALLBACK = { G: 'E', H: 'F' };
 const freshQueue = (I) => I.queue.filter(q => Date.now() - q.ts < CFG.storyMaxAgeHours * HOUR && (q.tries || 0) < 2 && !q.done);
 // how likely a story is to take off: the AI's viral score, whether people are searching it right now, and how big it is
 function buzz(q) {
@@ -285,13 +349,14 @@ const isMine = (p) => !!(p && (p.mine || !p.credit)); // a picture someone attac
 const emptySpots = (use, spots) => [...Array(spots).keys()].filter(i => !use[i]);
 // puts photos from `candidates` into the empty spots, in order, skipping any that don't download
 // or that repeat a photo already on the post (or in `banned`: photos from earlier posts)
-async function fillFrom(use, spots, candidates, banned) {
+async function fillFrom(use, spots, candidates, banned, only = null) {
+  const open = () => emptySpots(use, spots).filter(i => !only || only.includes(i));
   const queue = (candidates || []).filter(p => p && p.url && !isRepeat(p, use) && !wasPosted(p, banned));
-  while (emptySpots(use, spots).length && queue.length) {
-    const batch = (await Promise.all(queue.splice(0, Math.min(3, emptySpots(use, spots).length + 1)).map(download))).filter(Boolean);
+  while (open().length && queue.length) {
+    const batch = (await Promise.all(queue.splice(0, Math.min(3, open().length + 1)).map(download))).filter(Boolean);
     await printsFor(batch);
     for (const p of batch) {
-      const free = emptySpots(use, spots);
+      const free = open();
       if (!free.length) break;
       if (isRepeat(p, use)) { log(`  left out a photo that's the same as one already on this post (${p.credit || 'attached'})`); continue; }
       if (wasPosted(p, banned)) { log(`  left out a photo that was already used (in an earlier post, or taken out of this one) (${p.credit || 'attached'})`); continue; }
@@ -319,6 +384,37 @@ function headlineNames(headline) {
 const hashtagTerms = (copy) => ((copy && copy.hashtags) || []).map(h => String(h).replace(/^#/, ''))
   .filter(h => h.length > 3 && !/news|world|global|daily|today|trend|viral|update|breaking|brief|teen|fyp|explore|politics|info/i.test(h))
   .map(h => h.replace(/([a-z])([A-Z])/g, '$1 $2'));
+// what each picture spot should show, when the template says (G: each step's photo words; H: the person on that half)
+function spotTerms(template, copy) {
+  if (template === 'G') return ['', ...(copy.steps || []).map(s => s.photo)];
+  if (template === 'H') return (copy.exchanges || []).flatMap(x => [personName(x.q_by), personName(x.a_by)]);
+  return [];
+}
+// the name at the end of "NPR host Leila Fadel" or "Senator-elect Abdul El-Sayed" ('' for "the mayor")
+const ROLE = /^(president|senator|sen\.|rep\.|representative|governor|gov\.|mayor|minister|prime|secretary|host|reporter|anchor|ceo|chief|judge|justice|dr\.|professor|prof\.|king|queen|prince|princess|pope|general|gen\.|coach|chair|director|spokes|leader|the$|a$|an$)/i;
+function personName(s) {
+  const words = String(s || '').replace(/[,(].*$/, '').trim().split(/\s+/), run = [];
+  for (let i = words.length - 1; i >= 0; i--) { if (/^\p{Lu}/u.test(words[i]) && !ROLE.test(words[i])) run.unshift(words[i]); else break; }
+  return run.slice(-3).join(' ');
+}
+// fills the spots that have their own search words, searching each word once
+async function fillBySpot(use, template, copy, pics, banned) {
+  const terms = spotTerms(template, copy), found = {};
+  for (let i = 0; i < terms.length; i++) {
+    const term = terms[i];
+    if (!term || use[i]) continue;
+    if (!found[term]) {
+      found[term] = [];
+      const add = (p) => { if (p && p.url && !found[term].some(q => q.url === p.url)) found[term].push(p); };
+      await freeSearch(commonsPhotos, 'Wikimedia', term, 3, add);
+      if (found[term].length < 2) await freeSearch(openversePhotos, 'Openverse', term, 3, add);
+      pics.photoPool = [...(pics.photoPool || []), ...found[term].filter(p => !(pics.photoPool || []).some(q => q.url === p.url))].slice(-40);
+      pics.photoTerms = [...(pics.photoTerms || []), term].slice(-16);
+    }
+    await fillFrom(use, terms.length, found[term], banned, [i]);
+  }
+  return use;
+}
 // keeps searching free photo sites until every spot has a photo: new search words from the AI first,
 // then the names in the headline, then the post's hashtags (broad words like "elephants" almost always find something)
 async function searchUntilFull(d, copy, use, spots, banned) {
@@ -361,7 +457,7 @@ const photoCtx = (photos) => ({ photo: photos[0] ? photos[0].src : null, credit:
 const photoCredits = (photos) => photos.filter(p => p && p.attribution).map(p => `${p.attribution} via ${p.credit || 'Wikimedia Commons'}`);
 const keepPhoto = (p) => { if (!p) return null; const { src, ...rest } = p; return rest; };
 function photoLine(d) {
-  const use = (d.photoUse || []).filter(Boolean), spots = PHOTO_SPOTS[d.template] || 1;
+  const use = (d.photoUse || []).filter(Boolean), spots = photoSpots(d.template, d.copy || {});
   if (!use.length) return '📷 No photos found, so the slides show the template icons. Reply with a picture attached to add one.';
   const by = {};
   for (const p of use) by[p.credit || 'you'] = (by[p.credit || 'you'] || 0) + 1;
@@ -371,15 +467,25 @@ function photoLine(d) {
 
 async function makeDraft(I, story, template) {
   const id = story.id || 'p' + Date.now().toString(36);
-  log(`Making an Instagram draft in template ${template}: ${story.headline}`);
+  log(`Making an Instagram draft${template ? ' in template ' + template : ''}: ${story.headline}`);
   const sources = await gatherSources(story.links, { max: 3 });
   if (!sources.length) throw new Error("couldn't read any of the articles (the sites blocked the bot or the pages were too short)");
   if (!story.headline) story.headline = sources[0].title;
-  const { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
-  const spots = PHOTO_SPOTS[template] || 1;
+  let why = '';
+  if (!template) ({ template, why } = await chooseTemplate(I, story, sources));
+  let { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
+  if (!complete(copy, template) && FALLBACK[template]) {
+    log(`  the text didn't fit template ${template}, so it's template ${FALLBACK[template]} instead`);
+    why = `template ${template} needed ${template === 'G' ? '3 story steps' : '2 word-for-word quotes'} the articles didn't have`;
+    template = FALLBACK[template];
+    ({ copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template));
+  }
+  const spots = photoSpots(template, copy);
   const pics = { headline: story.headline, photoPool: await photoPool(sources, copy.photo_ideas, spots + 2), photoTerms: [] };
   const banned = I.usedPhotos || [];
-  const photos = await fillFrom([], spots, pics.photoPool, banned);
+  // G and H: a photo of what each slide is about (the step's photo words, the person speaking), then the rest from the pool
+  const photos = await fillBySpot([], template, copy, pics, banned);
+  await fillFrom(photos, spots, pics.photoPool, banned);
   if (emptySpots(photos, spots).length) await searchUntilFull(pics, copy, photos, spots, banned);
   for (let i = 0; i < spots; i++) if (!photos[i]) photos[i] = null;
   const outlets = [...new Set(sources.map(s => s.outlet))];
@@ -391,19 +497,19 @@ async function makeDraft(I, story, template) {
   // kept with the draft so a reply in Discord can change it later
   const src = sources.map(s => ({ outlet: s.outlet, title: s.title, text: s.text.slice(0, Math.floor(7000 / sources.length)) }));
   return { id, template, copy, caption, files: named, problems, removedNumbers, headline: story.headline, links: story.links, score: story.score || 0, viral: story.viral || 0, trending: story.trending || [], src, outlets,
-    photoPool: pics.photoPool, photoTerms: pics.photoTerms, photoUse: photos.map(keepPhoto), photoUrl: (photos[0] || {}).url || '', credit: (photos[0] || {}).credit || '' };
+    photoPool: pics.photoPool, photoTerms: pics.photoTerms, photoUse: photos.map(keepPhoto), photoUrl: (photos[0] || {}).url || '', credit: (photos[0] || {}).credit || '', templateWhy: why };
 }
 
 // what we remember about a draft while it waits in Discord
 function keepDraft(I, d, msgId, extra = {}) {
   I.drafts.push({ id: d.id, msgId, template: d.template, headline: d.headline, caption: d.caption, createdAt: Date.now(), status: CFG.autoPost ? 'approved' : 'pending', approvedAt: Date.now(),
-    copy: d.copy, src: d.src, photoUrl: d.photoUrl || '', credit: d.credit || '', outlets: d.outlets || [], photoPool: d.photoPool || [], photoUse: d.photoUse || [], photoTerms: d.photoTerms || [], ...extra });
+    copy: d.copy, src: d.src, photoUrl: d.photoUrl || '', credit: d.credit || '', outlets: d.outlets || [], photoPool: d.photoPool || [], photoUse: d.photoUse || [], photoTerms: d.photoTerms || [], templateWhy: d.templateWhy || '', ...extra });
 }
 
 async function sendPreview(dc, I, d, sample) {
   const src = (d.links || []).slice(0, 4).map(l => `[${l.outlet}](<${l.link}>)`).join(' · ');
   const lines = [
-    `**📸 Instagram post ready** · Template ${d.template} (${TEMPLATE_NAMES[d.template] || ''}) · ${d.files.length} slides`,
+    `**📸 Instagram post ready** · Template ${d.template} (${TEMPLATE_NAMES[d.template] || ''}) · ${d.files.length} slide${d.files.length === 1 ? '' : 's'}${d.templateWhy ? ` · picked because ${d.templateWhy}` : ''}`,
     `**${d.headline}**`,
     d.trending && d.trending.length ? `🔥 Trending: ${d.trending.slice(0, 2).map(t => `"${t.term}" (${fmtTraffic(t.traffic)} ${t.from === 'Wikipedia' ? 'readers' : 'searches'})`).join(', ')}` : '',
     d.viral ? `📈 Viral potential: ${d.viral}/10` : '',
@@ -460,7 +566,7 @@ async function downloadSlides(dc, msgId, dir, prefix) {
   const msg = await dc.message(CFG.channel, msgId);
   const atts = (msg.attachments || []).filter(a => /\.jpe?g$/i.test(a.filename))
     .sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
-  if (atts.length < 2) throw new Error('the slide pictures are missing from the Discord message');
+  if (!atts.length) throw new Error('the slide pictures are missing from the Discord message');
   const files = [];
   for (const [i, a] of atts.entries()) {
     const r = await fetch(a.url);
@@ -592,7 +698,7 @@ function swapText(s, a, b) {
   }
   return s;
 }
-const SLIDE_KEYS = new Set(['title', 'sub', 'kicker', 'kicker_text', 's2_title', 's2_sub', 's2_points', 'stats', 's4_title', 's4_points', 'two', 'next_title', 'next', 'unknown', 'sources']);
+const SLIDE_KEYS = new Set(['title', 'sub', 'kicker', 'kicker_text', 's2_title', 's2_sub', 's2_points', 'stats', 's4_title', 's4_points', 'two', 'next_title', 'next', 'unknown', 'sources', 'label', 'steps', 'exchanges']);
 function swapInCopy(copy, a, b) {
   const hits = { slide: 0, caption: 0 };
   const walk = (v, part) => {
@@ -607,6 +713,9 @@ function swapInCopy(copy, a, b) {
 
 // the words on each slide, to find "the page that says the spike"
 const SLIDE_TEXT = {
+  photo_serif: c => [c.title], photo_flash: c => [c.label, c.title], photo_inset: c => [c.title, c.sub], story_cover: c => [c.title, c.sub],
+  story_step: (c, name, i) => [((c.steps || [])[i] || {}).text],
+  quote_pair: (c, name, i) => { const x = (c.exchanges || [])[i] || {}; return [x.q_by, x.q, x.a_by, x.a]; },
   cover: c => [c.title, c.sub], cover_b: c => [c.title, c.kicker, ...(c.kicker_text || [])], cover_c: c => [c.title, c.sub],
   bullets: (c, name) => (name === 'matters' ? [c.s4_title, ...(c.s4_points || [])] : [c.s2_title, c.s2_sub, ...(c.s2_points || [])]),
   bullets_c: c => [c.s2_title, c.s2_sub, ...(c.s2_points || [])],
@@ -614,16 +723,14 @@ const SLIDE_TEXT = {
   stats: c => (c.stats || []).map(x => (x && typeof x === 'object' ? Object.values(x).join(' ') : x)),
   next: c => [c.next_title, ...(c.next || [])], next_c: c => [c.unknown_title, ...(c.unknown || [])],
 };
-const slideTexts = (template, copy) => slidesFor(template, copy).map(name => {
-  const kind = LAYOUTS[template][name].kind;
-  return (SLIDE_TEXT[kind] ? SLIDE_TEXT[kind](copy, name) : []).filter(x => typeof x === 'string').join(' ').replace(/\*/g, '');
-});
+const slideTexts = (template, copy) => slideKinds(template, copy).map(({ name, kind, index }) =>
+  (SLIDE_TEXT[kind] ? SLIDE_TEXT[kind](copy, name, index) : []).filter(x => typeof x === 'string').join(' ').replace(/\*/g, ''));
 const FILLER = new Set(['the', 'a', 'an', 'that', 'this', 'it', 'its', 'is', 'are', 'was', 'of', 'and', 'or', 'to', 'in', 'on', 'for', 'with', 'about', 'says', 'say', 'said', 'mentions', 'page', 'slide', 'part', 'one', 'pic', 'pics', 'picture', 'pictures', 'photo', 'photos', 'image', 'images']);
 const plainWords = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 2 && !FILLER.has(w)).map(w => w.replace(/(ies|es|s)$/, ''));
 // the picture spots a reply is about: "slide 3" / "page 3", "the cover", "the last slide", "the page that says the spike",
 // or all of them. `named` says whether they pointed at one slide; `focus` is that slide's text (for picking search words)
 function picTarget(template, copy, text) {
-  const t = String(text || ''), all = [...Array(PHOTO_SPOTS[template] || 1).keys()];
+  const t = String(text || ''), all = [...Array(photoSpots(template, copy)).keys()];
   const onSlide = slidesFor(template, copy).map((_, i) => spotsOnSlide(template, copy, i + 1));
   const words = slideTexts(template, copy);
   const at = (n) => (onSlide[n - 1] && onSlide[n - 1].length ? { spots: onSlide[n - 1], named: true, focus: words[n - 1] || '' } : null);
@@ -694,7 +801,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
     if (!copy || !d.src) { await answer("I can't redo this draft because it was made before editing was added. You can still change words yourself with \"old\" -> \"new\", or tap ❌ and make a new one."); return 'done'; }
     if (!renderOk) return 'later';
     // pictures: their own attached pictures, or other photos the bot found for this story
-    const spots = PHOTO_SPOTS[d.template] || 1;
+    const spots = photoSpots(d.template, copy || {});
     const picAsk = atts.length > 0 || PIC_WORDS.test(text);
     const target = picTarget(d.template, copy || {}, text);
     const where = target.spots;
@@ -748,7 +855,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
       try {
         const r = await editPost(CFG.groqKey, { headline: d.headline }, d.src, copy, text, d.template);
         const { sources: _s, ...before } = copy;
-        if (JSON.stringify(normalize(r.copy)) !== JSON.stringify(normalize(before))) {
+        if (JSON.stringify(normalize(r.copy, d.template)) !== JSON.stringify(normalize(before, d.template))) {
           copy = { ...r.copy, sources: copy.sources };
           removed = r.removedNumbers;
           textNote = r.note || 'changed the text';
@@ -776,7 +883,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
     const lost = use.filter(Boolean).length - photos.filter(Boolean).length;
     if (lost) notes.push(`${lost} picture${lost > 1 ? 's' : ''} couldn't be downloaded`);
     // every picture spot gets a photo, and never the same photo twice
-    const spots = PHOTO_SPOTS[d.template] || 1;
+    const spots = photoSpots(d.template, copy);
     await printsFor(photos);
     const kept = [], out = [];
     for (const i of [...photos.keys()].sort((a, b) => (isMine(photos[b]) - isMine(photos[a])) || a - b)) { // their own pictures win, then the earlier spot
@@ -1022,7 +1129,8 @@ async function main() {
   if (CFG.dry) {
     if (!CFG.url) { console.log('Use --dry with --url <article link>'); return; }
     if (!CFG.groqKey) { console.log('Set GROQ_API_KEY first'); return; }
-    const d = await makeDraft(I, { headline: '', links: [{ outlet: new URL(CFG.url).hostname.replace(/^www\./, ''), link: CFG.url }] }, argVal('--template') || nextTemplate(I));
+    const asked = String(argVal('--template') || '').toUpperCase();
+    const d = await makeDraft(I, { headline: '', links: [{ outlet: new URL(CFG.url).hostname.replace(/^www\./, ''), link: CFG.url }] }, TEMPLATES.includes(asked) ? asked : null);
     console.log('\nSlides:', d.files.join('\n'), '\n\nCaption:\n' + d.caption);
     return;
   }
@@ -1058,7 +1166,7 @@ async function main() {
       const story = { id: 'm' + Date.now().toString(36), headline: '', summary: '', score: 0, links: [{ outlet: new URL(CFG.url).hostname.replace(/^www\./, ''), link: CFG.url }] };
       try {
         const picked = String(argVal('--template') || process.env.TEMPLATE || '').trim().toUpperCase(); // the template box on the Run workflow form
-        const d = await makeDraft(I, story, TEMPLATES.includes(picked) ? picked : nextTemplate(I));
+        const d = await makeDraft(I, story, TEMPLATES.includes(picked) ? picked : null); // blank: the bot picks the template that fits
         // stories from a link haven't been rated yet, so ask the AI how likely it is to go viral
         try {
           const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `News story: ${d.headline}\n${d.copy.sub || ''}\n\nRate 1-10 how likely teens on Instagram and TikTok are to share, comment on or search this story (surprising moments, famous people, tech, money, school and big world events score high; routine politics and dry statistics score low). Return JSON {"viral": number}` }], { maxTokens: 400, temperature: 0 });
@@ -1087,7 +1195,7 @@ async function main() {
       else if (story) {
         story.tries = (story.tries || 0) + 1;
         try {
-          const d = await makeDraft(I, story, nextTemplate(I));
+          const d = await makeDraft(I, story, null);
           const msgId = await sendPreview(dc, I, d, false);
           story.done = true;
           keepDraft(I, d, msgId, { trending: (d.trending || []).map(t => t.term) });

@@ -22,7 +22,15 @@ Slide 2 (s2_title, s2_points, max 3): the story in order: what happened, who, wh
 Slide 3 (two): the two sides of what slide 2 described: two key players, cause and effect, or "The good news" / "The catch". New facts only: what each side said, did or wants, and why.
 Slide 4 (unknown): the open questions that follow from slides 2-3 (what investigators, officials or experts still don't know).
 Unused keys (kicker, kicker_text, s2_sub, stats, s4_title, s4_points, next) can be empty.`,
+  D: `SERIOUS NEWS, newspaper front-page style: one photo and one calm, clear headline. The title is the whole story in one plain sentence (what happened and why it matters). No hype words, no exclamation marks. The caption tells the rest.`,
+  E: `THE SHOCKER: one photo, a label (like NEWS) and a huge all-caps headline that makes people stop scrolling. The title is the single most jaw-dropping TRUE fact of the story, said bluntly: short words, strong verbs, no filler (like "Japan scientists delete the chromosome linked to Down syndrome in lab cells"). Dramatic but 100% accurate: never claim more than the sources say. The caption tells the rest.`,
+  F: `THE TWIST: one big photo, a second photo in a circle, an all-caps headline and a short gray line under it. The title is the ironic or surprising part of the story told as a curiosity hook (like "The man who smashed the star was bailed out by the guy who did it the year before"); sub hints at the twist or the connection (like "One act unexpectedly connected them both"). The caption tells the rest.`,
+  G: `WHAT JUST HAPPENED: slide 1 (title, sub) is a hook that promises the story (like "What just happened with ...?" or "How ... in 24 hours"). Then one slide per step (steps): the story told in order, one moment per slide, each a punchy sentence with the most interesting detail, each with a photo that shows it. Each step leads into the next, so swiping feels like watching it happen. Hype energy for fun or big stories; calm and respectful for serious or sad ones.`,
+  H: `THE MEME, made from real quotes: one slide per exchange (exchanges), two photos each, subtitle-style text. Each exchange is a setup and a punchline: on top, the setup (a question someone asked, a claim, or the person's own earlier words read back to them); below, the person's real reply, as short and blunt as possible (a one-word or one-line comeback like "True." is best). Pick the exchanges from the sources that are funny, blunt or jaw-dropping. Exact quotes only. Never make fun of victims, deaths or tragedies.`,
 };
+// templates with one long headline instead of a short title
+const LONG_TITLE = new Set(['D', 'E', 'F']);
+const LABELS = ['NEWS', 'BREAKING', 'WORLD', 'POLITICS', 'SCIENCE', 'TECH', 'HEALTH', 'CLIMATE', 'SPORTS', 'MONEY', 'CULTURE'];
 
 const SYSTEM = `You write Instagram carousel posts for Brief (@brief_world_news), a world news account run by high school students for teens.
 The goal: posts people share because they actually learn something from them. Accurate, specific and easy to follow.
@@ -46,10 +54,55 @@ STRICT RULES:
 - If the sources don't have enough for a section, return an empty list for it. A shorter post with real information beats a longer one with filler.
 Return JSON only.`;
 
+// what D-H ask for (they use far fewer keys than A-C)
+const NEW_KEYS = {
+  D: ` "title": "the whole story in one plain sentence, 10-18 words, max 120 characters, sentence case like a newspaper headline, e.g. \\"U.S. population expected to shrink for the first time in history as immigration falls\\"",`,
+  E: ` "label": "one word for the corner tag: ${LABELS.join(', ')} (BREAKING only for news from the last 24 hours)",
+ "title": "the whole story in one punchy sentence, 8-16 words, max 100 characters, with *asterisks* around the 1-2 words that matter most (they turn blue), e.g. \\"Japan scientists remove the extra chromosome linked to *Down syndrome* in lab cells\\"",`,
+  F: ` "title": "the surprising heart of the story in one sentence, 8-16 words, max 100 characters, e.g. \\"The man who smashed the statue was bailed out by the guy who did it the year before\\"",
+ "sub": "a short line under it, 4-8 words, max 48 characters: the twist or what connects it, e.g. \\"One act unexpectedly connected them both\\"",`,
+  G: ` "title": "cover headline, 4-9 words, max 60 characters, with *asterisks* around 1-2 key words, e.g. \\"How one street went *car-free* in 2 years\\"",
+ "sub": "2-5 words under it, e.g. \\"Here's what happened\\"",
+ "steps": [{"text": "one sentence, max 22 words, one moment or fact of the story, with *asterisks* around 1-3 key words", "photo": "search term for a real photo that shows this step: a person's full name, a place, a building or an object, no extra words"}],`,
+  H: ` "exchanges": [{"q_by": "who asked or said the setup, with their role, e.g. \\"NPR host Leila Fadel\\". Empty if it isn't a quote", "q": "the setup: a question or claim, word for word from the sources if it is quoted there; otherwise a short neutral lead-in that isn't a quote, e.g. \\"Asked if that was fair:\\" (max 25 words)", "a_by": "who answered, with their role, e.g. \\"Senator-elect Abdul El-Sayed\\"", "a": "the punchline: their answer, copied word for word from a direct quote in the sources, as short as the quote allows (max 40 words). Never reword a quote."}],`,
+};
+function newPrompt(template, head) {
+  const single = LONG_TITLE.has(template);
+  return `${head}
+Write the text for a ${single ? 'single-photo' : 'swipeable'} Instagram post about this story that people will want to share.
+POST PLAN:
+${SLIDE_PLAN[template]}
+
+Return JSON with exactly these keys:
+{
+ "angle": "the story in one sentence: what happened and why it matters. It isn't shown; everything in the post should serve it",
+${NEW_KEYS[template]}
+ "caption": "Instagram caption, see below",
+ "hashtags": ["5 hashtags: 2 broad like #worldnews #news and 3 specific to this story"],
+ "photo_ideas": ["2-3 search terms for real camera photos of the people, places, buildings or objects in this story: just a person's full name or a place's name, with no extra words like portrait or speaking. Not charts, maps, satellite views or abstract ideas."]
+}
+${template === 'G' ? 'steps: 3-6 steps in the order they happened. Every step is a NEW fact (who, what, where, when, how many, why), and together they tell the whole story.\n' : ''}${template === 'H' ? 'exchanges: 2-4, all about this story, funniest or most striking first. "a" must be a direct quote that appears word for word in the sources (same words, same order); skip any you can\'t copy exactly. Use the same person\'s answers when you can.\n' : ''}
+CAPTION (no hashtags, no links):
+Line 1: ${template === 'D' ? 'a clear, calm first line under 14 words with the main keyword (no hype words)' : template === 'H' ? 'a playful hook under 12 words with the main keyword (e.g. "He really said that.", "No hesitation."), still true to the story' : 'a scroll-stopping hook under 12 words with the main keyword and a buzz phrase (e.g. "JUST IN: ...", "This is huge: ...")'}.
+Blank line, then ${single ? '3-5 short sentences that tell the story with specific facts from the sources: what happened, who, why, and what happens next. The photo only has the headline, so the caption carries the details.' : '2-3 short sentences that sum up the story in new words (not copied from the slides), using the keywords people search for.'}
+Blank line, then one easy question people can answer in the comments (opinion questions get the most comments, e.g. "Good move or bad move?").
+Blank line, then a share line like "Send this to someone who needs to see this."
+No emojis anywhere in the caption.
+HASHTAGS: exactly 5 (Instagram's limit): 1-2 for the trending keywords (no spaces, e.g. #jensenhuang), 2 specific to the topic, 1 broad like #news or #worldnews. No generic tags like #viral #fyp #explore.`;
+}
+
 function writePrompt(story, sources, template, today) {
   const src = sources.map((s, i) => `SOURCE ${i + 1}: ${s.outlet}\nHeadline: ${s.title}\n${s.text.slice(0, Math.floor(SRC_CHARS / sources.length))}`).join('\n\n---\n\n');
   const trend = (story.trending || []).slice(0, 3).map(t => `"${t.term}"${t.traffic ? ` (${t.traffic.toLocaleString('en-US')}+ searches)` : ''}`);
   const keys = [...new Set([...(story.trending || []).map(t => t.term), ...(story.keywords || [])])].slice(0, 5);
+  if (NEW_KEYS[template]) return newPrompt(template, `Today is ${today}.
+Story: ${story.headline}
+${story.summary ? 'Summary: ' + story.summary : ''}
+${trend.length ? `TRENDING RIGHT NOW: people are searching ${trend.join(', ')}. Put the top search term word-for-word in the headline, in the first line of the caption, and as one of the hashtags.` : ''}
+${keys.length ? `KEYWORDS to work in naturally (headline + caption): ${keys.join(', ')}` : ''}
+
+SOURCES:
+${src}`);
   return `Today is ${today}.
 Story: ${story.headline}
 ${story.summary ? 'Summary: ' + story.summary : ''}
@@ -128,11 +181,13 @@ function allText(copy) {
 // slide text: no emoji (the slide fonts don't have them), single spaces
 const str = (v, max = 400) => String(v == null ? '' : v).replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, max);
 const list = (v, max = 4, len = 260) => (Array.isArray(v) ? v : []).map(x => str(x, len)).filter(Boolean).slice(0, max);
-function normalize(c) {
+function normalize(c, template) {
   c = c || {};
+  const label = str(c.label, 20).toUpperCase();
   const out = {
     angle: str(c.angle, 240),
-    title: str(c.title, 70), sub: str(c.sub, 120), kicker: str(c.kicker, 20) || 'HOW?',
+    title: str(c.title, LONG_TITLE.has(template) ? 130 : 70), sub: str(c.sub, 120), kicker: str(c.kicker, 20) || 'HOW?',
+    label: LABELS.includes(label) ? label : 'NEWS',
     kicker_text: list(c.kicker_text, 3, 220),
     s2_title: str(c.s2_title, 50) || 'What *Happened*', s2_sub: str(c.s2_sub, 90), s2_points: list(c.s2_points, 4),
     stats: (Array.isArray(c.stats) ? c.stats : []).map(s => ({ value: str(s && s.value, 10), label: str(s && s.label, 80) })).filter(s => s.value && s.label && /\d/.test(s.value)),
@@ -141,6 +196,8 @@ function normalize(c) {
     next_title: "What's Next?",
     next: (Array.isArray(c.next) ? c.next : []).map(s => ({ label: str(s && s.label, 30), text: str(s && s.text, 200) })).filter(s => s.label && s.text).slice(0, 3),
     unknown: list(c.unknown, 3, 180),
+    steps: (Array.isArray(c.steps) ? c.steps : []).map(x => ({ text: str(x && typeof x === 'object' ? x.text : x, 200), photo: str(x && x.photo, 60) })).filter(x => x.text).slice(0, 6),
+    exchanges: (Array.isArray(c.exchanges) ? c.exchanges : []).map(x => ({ q_by: str(x && x.q_by, 60), q: str(x && x.q, 220), a_by: str(x && x.a_by, 60), a: str(x && x.a, 360) })).filter(x => x.q && x.a && x.a_by).slice(0, 4),
     caption: String(c.caption || '').trim().slice(0, 1600),
     hashtags: list(c.hashtags, 6, 40).map(h => '#' + h.replace(/^#+/, '').replace(/[^a-z0-9_]/gi, '').toLowerCase()).filter(h => h.length > 2).slice(0, 5),
     photo_ideas: list(c.photo_ideas, 3, 60),
@@ -158,10 +215,39 @@ function dropUnsupported(c, ok, story) {
   if (c.stats.length < 4) c.stats = [];
   c.two = c.two.filter(s => !has(s.title) && !has(s.text)); if (c.two.length < 2) c.two = [];
   c.next = c.next.filter(s => !has(s.label) && !has(s.text));
+  c.steps = (c.steps || []).filter(s => !has(s.text));
+  c.exchanges = (c.exchanges || []).filter(x => !has(x.q) && !has(x.a));
   for (const k of ['sub', 's2_sub']) if (has(c[k])) c[k] = '';
-  for (const k of ['title', 's2_title', 's4_title']) if (has(c[k])) c[k] = k === 'title' ? story.headline.split(/\s+/).slice(0, 5).join(' ') : k === 's2_title' ? 'What *Happened*' : 'Why It *Matters*';
+  // D-F show one long headline, so the article's own headline replaces one with a wrong number
+  const long = c.title && c.title.length > 40;
+  for (const k of ['title', 's2_title', 's4_title']) if (has(c[k])) c[k] = k === 'title' ? (long ? story.headline : story.headline.split(/\s+/).slice(0, 5).join(' ')) : k === 's2_title' ? 'What *Happened*' : 'Why It *Matters*';
   c.caption = c.caption.split(/\n/).map(line => line.split(/(?<=[.!?])\s+/).filter(s => !has(s)).join(' ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
   return c;
+}
+
+// ── quotes (template H) ───────────────────────────────────────────
+// a quote counts when its words appear in the sources in the same order (quote marks, dashes and case don't matter)
+const quoteWords = (t) => String(t || '').toLowerCase().replace(/[\u2018\u2019\u201b\u2032]/g, "'").replace(/[^\p{L}\p{N}'\s]/gu, ' ').split(/\s+/).filter(Boolean).join(' ');
+// short answers ("True.", "Absolutely not.") must be a whole quote of their own in the sources, not just words that appear somewhere
+const quotedParts = (t) => (String(t || '').match(/[\u201c"]([^\u201c\u201d"]{1,400})[\u201d"]/g) || []).map(x => quoteWords(x));
+function isQuoted(q, srcWords, parts = []) {
+  const w = quoteWords(q);
+  if (!w) return false;
+  return w.split(' ').length >= 3 ? srcWords.includes(' ' + w + ' ') || srcWords.includes(w) : parts.includes(w);
+}
+// keeps the exchanges whose answer is a real quote; a lead-in that isn't word for word loses its speaker (so it isn't put in their mouth)
+function checkQuotes(c, sourceText) {
+  const srcWords = ' ' + quoteWords(sourceText) + ' ', parts = quotedParts(sourceText);
+  const before = (c.exchanges || []).length;
+  c.exchanges = (c.exchanges || []).filter(x => isQuoted(x.a, srcWords, parts)).map(x => (x.q_by && !isQuoted(x.q, srcWords, parts) ? { ...x, q_by: '' } : x));
+  return before - c.exchanges.length;
+}
+// does the post have what its template needs?
+function complete(c, template) {
+  if (template === 'G') return !!c.title && (c.steps || []).length >= 3;
+  if (template === 'H') return (c.exchanges || []).length >= 2;
+  if (LONG_TITLE.has(template)) return !!c.title;
+  return !!c.title;
 }
 
 // ── repeated ideas ────────────────────────────────────────────────
@@ -170,6 +256,9 @@ const SLIDE_FIELDS = {
   A: { title: 1, sub: 1, s2_sub: 2, s2_points: 2, stats: 3, next: 4 },
   B: { title: 1, kicker_text: 1, s2_points: 2, stats: 3, s4_points: 4 },
   C: { title: 1, sub: 1, s2_points: 2, two: 3, unknown: 4 },
+  D: { title: 1 }, E: { title: 1 }, F: { title: 1, sub: 1 },
+  G: { title: 1, sub: 1, steps: 2 },
+  H: { exchanges: 1 },
 };
 const STOP = new Set(('a an the and or but nor of to in on at for from by with as into onto over under about after before during since until while ' +
   'is are was were be been being am it its this that these those there here he she they them his her their we you i our your my ' +
@@ -186,7 +275,7 @@ function slideLines(copy, template) {
     const v = copy[k];
     if (typeof v === 'string') { if (v) out.push({ k, i: 0, slide, text: v }); }
     else if (Array.isArray(v)) v.forEach((x, i) => {
-      const text = typeof x === 'string' ? x : [x.value, x.label, x.title, x.text].filter(Boolean).join(' ');
+      const text = typeof x === 'string' ? x : [x.value, x.label, x.title, x.text, x.a].filter(Boolean).join(' ');
       if (text) out.push({ k, i, slide, text });
     });
   }
@@ -212,12 +301,12 @@ function findRepeats(copy, template) {
 
 // last resort after the fix step: a line that still clearly repeats another one is taken out.
 // Only from bullet lists (cutting a stat or one of the two sides would cut the whole slide); the later one goes first.
-const CUTTABLE = ['kicker_text', 's2_points', 's4_points', 'unknown', 'next'];
+const CUTTABLE = ['kicker_text', 's2_points', 's4_points', 'unknown', 'next', 'steps'];
 function dropRepeats(copy, template) {
   const gone = [];
   for (let round = 0; round < 6; round++) {
     const hit = findRepeats(copy, template).filter(p => p.strong)
-      .map(p => [p.b, p.a].find(l => CUTTABLE.includes(l.k) && copy[l.k].length > 1)).find(Boolean);
+      .map(p => [p.b, p.a].find(l => CUTTABLE.includes(l.k) && copy[l.k].length > (l.k === 'steps' ? 3 : 1))).find(Boolean);
     if (!hit) break;
     copy[hit.k] = copy[hit.k].filter((_, n) => n !== hit.i);
     gone.push(str(hit.text, 80));
@@ -230,7 +319,7 @@ async function writePost(key, story, sources, template) {
   const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', dateStyle: 'long' });
   const ok = numbersIn(sources.map(s => s.title + '\n' + s.text).join('\n') + '\n' + story.headline + '\n' + (story.summary || ''));
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: writePrompt(story, sources, template, today) }];
-  let copy = normalize(await groqJSON(key, messages, { maxTokens: 3600, temperature: 0.4 }));
+  let copy = normalize(await groqJSON(key, messages, { maxTokens: 3600, temperature: 0.4 }), template);
 
   // 1) numbers that aren't in the articles  2) a second AI read-through against the sources (facts, repeats, vague lines, order)
   const problems = [], style = [];
@@ -271,7 +360,7 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
     try {
       copy = normalize(await groqJSON(key, [{ role: 'system', content: SYSTEM },
         { role: 'user', content: `SOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nSLIDE PLAN:\n${SLIDE_PLAN[template] || SLIDE_PLAN.A}\n\nFix these problems and return the full corrected post as JSON with exactly the same keys. Only use facts from the sources. Every line must add something new, and the slides must read as one story.\n- ${[...problems, ...style].join('\n- ')}` }],
-      { maxTokens: 2800, temperature: 0.2 }));
+      { maxTokens: 2800, temperature: 0.2 }), template);
     } catch (e) { log('  could not fix: ' + e.message); }
   }
   if (!copy.photo_ideas.length) copy.photo_ideas = ideas;
@@ -280,6 +369,10 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
   if (noStats) { copy.stats = []; problems.unshift(noStats); log('  ' + noStats); } // the fix step must not bring them back
   const stillBad = badNumbers(allText(copy), ok);
   copy = dropUnsupported(copy, ok, story);
+  if (template === 'H') {
+    const cut = checkQuotes(copy, sources.map(s => s.text).join('\n'));
+    if (cut) { problems.push(`Took out ${cut} quote(s) that weren't word for word in the articles`); log(`  took out ${cut} quote(s) that weren't word for word in the articles`); }
+  }
   // the top trending search always goes in as a hashtag (Instagram allows 5)
   const top = (story.trending || [])[0];
   if (top) {
@@ -298,17 +391,18 @@ async function editPost(key, story, sources, copy, request, template) {
 Pictures, photos and icons are handled outside of this text: if the request is only about pictures, return the post unchanged.\nReturn the full post as JSON with exactly the same keys, plus "note": "one short sentence saying what you changed"` }],
   { maxTokens: 2800, temperature: 0.2 });
   const note = str(out && out.note, 200);
-  let c = normalize(out);
-  if (!c.title || (!c.s2_points.length && (copy.s2_points || []).length)) throw new Error('the AI sent back an incomplete post');
+  let c = normalize(out, template);
+  if (!complete(c, template) || (!c.s2_points.length && (copy.s2_points || []).length)) throw new Error('the AI sent back an incomplete post');
   const removedNumbers = badNumbers(allText(c), ok);
   c = dropUnsupported(c, ok, story);
+  if (template === 'H') { checkQuotes(c, sources.map(s => s.text).join('\n')); if (!complete(c, template)) throw new Error("the new version's quotes weren't word for word in the articles"); }
   return { copy: c, note, removedNumbers };
 }
 
 // new search words for real photos that fit the story (for "find pics" in Discord), different from ones already tried
 async function photoSearchTerms(key, story, copy, tried = []) {
   const c = copy || {};
-  const facts = [c.title, c.sub, ...(c.s2_points || []), ...(c.kicker_text || []), ...(c.two || []).map(x => x && x.text)].filter(Boolean).join('\n').replace(/\*/g, '').slice(0, 1500);
+  const facts = [c.title, c.sub, ...(c.s2_points || []), ...(c.kicker_text || []), ...(c.two || []).map(x => x && x.text), ...(c.steps || []).map(x => x && x.text), ...(c.exchanges || []).flatMap(x => [x.q_by, x.a_by])].filter(Boolean).join('\n').replace(/\*/g, '').slice(0, 1500);
   const out = await groqJSON(key, [{ role: 'user', content: `Story: ${story.headline}\n${facts}\n\nGive 4 short search terms (2-4 words each) for finding real photos that fit this story on Wikimedia Commons and Flickr: the people (full names), named places, buildings, animals or objects in it. Just the name, with no extra words like portrait or speaking. Not charts, maps or abstract ideas.${tried.length ? ` Use different terms from these, which were already tried: ${tried.join('; ')}.` : ''}\nReturn JSON: {"terms": ["...", "..."]}` }],
   { maxTokens: 900, temperature: 0.3 });
   return list(out && out.terms, 4, 60);
@@ -326,11 +420,11 @@ function buildCaption(copy, template, outlets, photoCredits = []) {
   // *stars* mark yellow words on the slides; Instagram would show them as real stars
   const parts = [String(copy.caption || '').replace(/\*+([^*\n]+)\*+/g, '$1').replace(/\*/g, '')];
   parts.push('Follow @brief_world_news for news that actually makes sense. Full story: link in bio');
-  if (template !== 'A') parts.push("Swipe until the end if you're interested in joining us.");
+  if (['B', 'C', 'G', 'H'].includes(template)) parts.push("Swipe until the end if you're interested in joining us.");
   if (outlets.length) parts.push(`Original reporting: ${outlets.join(', ')}`);
   if (photoCredits.length) parts.push(`Photos: ${[...new Set(photoCredits)].join('; ')}`);
   parts.push(copy.hashtags.join(' '));
   return noEmoji(parts.filter(Boolean).join('\n\n')).slice(0, 2100);
 }
 
-module.exports = { writePost, editPost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText, findRepeats, dropRepeats, SLIDE_PLAN, photoSearchTerms, noEmoji };
+module.exports = { writePost, editPost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText, findRepeats, dropRepeats, SLIDE_PLAN, photoSearchTerms, noEmoji, checkQuotes, complete, LONG_TITLE };

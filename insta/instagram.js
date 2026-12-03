@@ -56,12 +56,20 @@ async function waitReady(id, token, maxMs = 150000) {
 
 async function publishCarousel({ token, userId, imageUrls, caption, aiLabel = false }) {
   if (!userId) userId = (await whoAmI(token)).user_id;
-  const children = [];
-  for (const u of imageUrls) children.push((await ig('POST', `/${userId}/media`, { image_url: u, is_carousel_item: 'true' }, token)).id);
-  for (const id of children) await waitReady(id, token);
-  const params = { media_type: 'CAROUSEL', children: children.join(','), caption };
-  if (aiLabel) params.is_ai_generated = 'true';
-  const box = await ig('POST', `/${userId}/media`, params, token);
+  let box;
+  if (imageUrls.length === 1) {
+    // one-photo posts (templates D-F) go up as a single image: a carousel needs at least 2
+    const params = { image_url: imageUrls[0], caption };
+    if (aiLabel) params.is_ai_generated = 'true';
+    box = await ig('POST', `/${userId}/media`, params, token);
+  } else {
+    const children = [];
+    for (const u of imageUrls) children.push((await ig('POST', `/${userId}/media`, { image_url: u, is_carousel_item: 'true' }, token)).id);
+    for (const id of children) await waitReady(id, token);
+    const params = { media_type: 'CAROUSEL', children: children.join(','), caption };
+    if (aiLabel) params.is_ai_generated = 'true';
+    box = await ig('POST', `/${userId}/media`, params, token);
+  }
   await waitReady(box.id, token);
   const pub = await ig('POST', `/${userId}/media_publish`, { creation_id: box.id }, token);
   let permalink = '';
