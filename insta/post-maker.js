@@ -100,8 +100,12 @@ function saveState(s) { try { fs.writeFileSync(CFG.stateFile, JSON.stringify(s))
 function insta(s) {
   s.insta = s.insta || {};
   for (const k of ['queue', 'drafts', 'posted', 'deletes']) if (!Array.isArray(s.insta[k])) s.insta[k] = [];
+  // the photos of posts that went up before the bot kept this list
+  if (!Array.isArray(s.insta.usedPhotos)) s.insta.usedPhotos = s.insta.drafts.filter(d => d.status === 'posted' && !s.insta.posted.some(p => p.id === d.id && p.deleted)).flatMap(postedPhotos);
   return s.insta;
 }
+// a post's photos (link + fingerprint), remembered so later posts don't use them again
+const postedPhotos = (d) => ((d.photoUse && d.photoUse.length) ? d.photoUse : [{ url: d.photoUrl }]).filter(p => p && p.url).map(p => ({ url: p.url, print: p.print || '', post: d.id }));
 function prune(I) {
   const now = Date.now();
   I.queue = I.queue.filter(q => now - q.ts < 24 * HOUR);
@@ -251,36 +255,90 @@ async function findPhotosOnline(d, copy, text, have) {
   return { terms, found };
 }
 
-// downloads `count` photos, trying `first` before the rest of the pool and skipping any that fail
-async function loadPhotos(pool, count, first = []) {
-  const out = [], tried = new Set();
-  for (const p of [...first, ...pool]) {
-    if (out.length >= count) break;
-    if (!p || !p.url || tried.has(p.url)) continue;
-    tried.add(p.url);
-    try { out.push({ ...p, src: await fetchImage(p.url) }); } catch (e) { log(`  photo not used (${p.credit || 'attached'}): ${e.message}`); }
-  }
-  return out;
+// ── every picture spot gets a photo, and never the same photo twice ──────────────────────────────────────────────
+// photos used in earlier posts, so a new post doesn't repeat them (a deleted post's photos are free again)
+function rememberPhotos(I, d) { I.usedPhotos = [...(I.usedPhotos || []), ...postedPhotos(d)].slice(-400); }
+async function download(p) {
+  try { return { ...p, src: await fetchImage(p.url) }; }
+  catch (e) { log(`  photo not used (${p.credit || 'attached'}): ${e.message}`); return null; }
 }
-// loadPhotos, but the same photo saved twice under different names (like BBC's copy for link previews) counts once
-async function loadDistinctPhotos(pool, count) {
-  let photos = await loadPhotos(pool, count);
-  if (photos.length < 2 || !canRender()) return photos;
-  const tried = new Set(photos.map(p => p.url));
-  for (let round = 0; round < 3; round++) {
-    let prints;
-    try { prints = await photoPrints(photos.map(p => p.src)); } catch (e) { log('  could not compare the photos: ' + e.message); return photos; }
-    const keep = [];
-    photos.forEach((p, i) => { if (!keep.some(k => samePhoto(prints[k], prints[i]))) keep.push(i); });
-    if (keep.length === photos.length) return photos;
-    log(`  left out ${photos.length - keep.length} photo(s) that were the same as another one`);
-    photos = keep.map(i => photos[i]);
-    const more = await loadPhotos(pool.filter(p => !tried.has(p.url)), count - photos.length);
-    more.forEach(p => tried.add(p.url));
-    if (!more.length) return photos;
-    photos = [...photos, ...more];
+// a fingerprint for each photo that doesn't have one yet (it needs the slide maker's Chrome)
+async function printsFor(photos) {
+  const todo = photos.filter(p => p && p.src && p.print === undefined);
+  if (!todo.length || !canRender()) return;
+  try { const pr = await photoPrints(todo.map(p => p.src)); todo.forEach((p, i) => { p.print = pr[i] || ''; }); }
+  catch (e) { log('  could not compare the photos: ' + e.message); }
+}
+// the same link, or the same picture under another name (like BBC's copy for link previews)
+const isRepeat = (p, others) => others.some(q => q && q !== p && ((q.url && q.url === p.url) || (q.print && p.print && samePhoto(q.print, p.print))));
+// in an earlier post: the same link, or a near-exact copy of the picture (stricter, since there are hundreds to compare with)
+const bitsApart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+const wasPosted = (p, posted) => posted.some(q => q && ((q.url && q.url === p.url) || (q.print && p.print && q.print.length === p.print.length && bitsApart(q.print, p.print) <= 4)));
+const isMine = (p) => !!(p && (p.mine || !p.credit)); // a picture someone attached in Discord
+const emptySpots = (use, spots) => [...Array(spots).keys()].filter(i => !use[i]);
+// puts photos from `candidates` into the empty spots, in order, skipping any that don't download
+// or that repeat a photo already on the post (or in `banned`: photos from earlier posts)
+async function fillFrom(use, spots, candidates, banned) {
+  const queue = (candidates || []).filter(p => p && p.url && !isRepeat(p, use) && !wasPosted(p, banned));
+  while (emptySpots(use, spots).length && queue.length) {
+    const batch = (await Promise.all(queue.splice(0, Math.min(3, emptySpots(use, spots).length + 1)).map(download))).filter(Boolean);
+    await printsFor(batch);
+    for (const p of batch) {
+      const free = emptySpots(use, spots);
+      if (!free.length) break;
+      if (isRepeat(p, use)) { log(`  left out a photo that's the same as one already on this post (${p.credit || 'attached'})`); continue; }
+      if (wasPosted(p, banned)) { log(`  left out a photo that was already in an earlier post (${p.credit || 'attached'})`); continue; }
+      use[free[0]] = p;
+    }
   }
-  return photos;
+  return use;
+}
+// names in a headline: "Botswana", "Kalahari Desert", "Nobel Peace Prize"
+function headlineNames(headline) {
+  const SKIP = new Set(['The', 'A', 'An', 'In', 'On', 'At', 'Of', 'And', 'Or', 'But', 'More', 'Most', 'After', 'Before', 'Over', 'Under', 'With', 'Why', 'What', 'How', 'Who', 'When', 'Where', 'New', 'Breaking', 'Just', 'Live', 'Update', 'Watch', 'First', 'Last', 'Record']);
+  const words = String(headline || '').replace(/[^\p{L}\p{N}\s'-]/gu, ' ').split(/\s+/).filter(Boolean);
+  // In A Headline Like This every word has a capital, so capitals don't point to names
+  if (words.length >= 4 && words.filter(w => /^\p{Lu}/u.test(w)).length / words.length > 0.6) return [];
+  const runs = [];
+  let cur = [];
+  const end = () => { if (cur.length) runs.push(cur); cur = []; };
+  words.forEach((w, i) => { if (/^\p{Lu}/u.test(w) && !SKIP.has(w)) cur.push({ w, i }); else end(); });
+  end();
+  return [...new Set(runs
+    .filter(r => !(r.length === 1 && (r[0].i === 0 || r[0].w.length <= 2))) // a lone first word just starts the sentence; "US", "UN" find random photos
+    .map(r => r.map(x => x.w).join(' ')))].slice(0, 4);
+}
+// the post's hashtags as search words: #ClimateChange -> "Climate Change" (not the general ones like #worldnews)
+const hashtagTerms = (copy) => ((copy && copy.hashtags) || []).map(h => String(h).replace(/^#/, ''))
+  .filter(h => h.length > 3 && !/news|world|global|daily|today|trend|viral|update|breaking|brief|teen|fyp|explore|politics|info/i.test(h))
+  .map(h => h.replace(/([a-z])([A-Z])/g, '$1 $2'));
+// keeps searching free photo sites until every spot has a photo: new search words from the AI first,
+// then the names in the headline, then the post's hashtags (broad words like "elephants" almost always find something)
+async function searchUntilFull(d, copy, use, spots, banned) {
+  const tried = [...new Set([...((copy && copy.photo_ideas) || []), ...(d.photoTerms || [])])];
+  const rounds = [
+    async () => (CFG.groqKey ? photoSearchTerms(CFG.groqKey, { headline: d.headline }, copy, tried).catch(e => { log('  no photo search words from the AI: ' + e.message); return []; }) : []),
+    async () => headlineNames(d.headline),
+    async () => hashtagTerms(copy),
+  ];
+  for (const round of rounds) {
+    if (!emptySpots(use, spots).length) break;
+    const terms = (await round()).filter(t => t && !tried.some(x => x.toLowerCase() === String(t).toLowerCase())).slice(0, 4);
+    for (const term of terms) {
+      if (!emptySpots(use, spots).length) break;
+      tried.push(term);
+      const found = [];
+      const add = (p) => { if (p && p.url && !(d.photoPool || []).some(q => q.url === p.url) && !found.some(q => q.url === p.url)) found.push(p); };
+      await freeSearch(commonsPhotos, 'Wikimedia', term, 3, add);
+      await freeSearch(openversePhotos, 'Openverse', term, 3, add);
+      d.photoPool = [...(d.photoPool || []), ...found].slice(-40);
+      await fillFrom(use, spots, found, banned);
+    }
+  }
+  d.photoTerms = tried.slice(-16);
+  const left = emptySpots(use, spots).length;
+  if (left) log(`  couldn't find a photo for ${left} spot${left > 1 ? 's' : ''}`);
+  return use;
 }
 // the same, for photos that already have a spot each (use[i] = the photo for spot i, empty = the template icon stays)
 async function loadPhotosAt(use) {
@@ -311,8 +369,12 @@ async function makeDraft(I, story, template) {
   if (!sources.length) throw new Error("couldn't read any of the articles (the sites blocked the bot or the pages were too short)");
   if (!story.headline) story.headline = sources[0].title;
   const { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
-  const pool = await photoPool(sources, copy.photo_ideas, (PHOTO_SPOTS[template] || 1) + 2);
-  const photos = await loadDistinctPhotos(pool, PHOTO_SPOTS[template] || 1);
+  const spots = PHOTO_SPOTS[template] || 1;
+  const pics = { headline: story.headline, photoPool: await photoPool(sources, copy.photo_ideas, spots + 2), photoTerms: [] };
+  const banned = I.usedPhotos || [];
+  const photos = await fillFrom([], spots, pics.photoPool, banned);
+  if (emptySpots(photos, spots).length) await searchUntilFull(pics, copy, photos, spots, banned);
+  for (let i = 0; i < spots; i++) if (!photos[i]) photos[i] = null;
   const outlets = [...new Set(sources.map(s => s.outlet))];
   copy.sources = outlets.join(', ');
   const outDir = CFG.dry ? path.resolve('out', id) : fs.mkdtempSync(path.join(os.tmpdir(), 'brief-post-'));
@@ -322,13 +384,13 @@ async function makeDraft(I, story, template) {
   // kept with the draft so a reply in Discord can change it later
   const src = sources.map(s => ({ outlet: s.outlet, title: s.title, text: s.text.slice(0, Math.floor(7000 / sources.length)) }));
   return { id, template, copy, caption, files: named, problems, removedNumbers, headline: story.headline, links: story.links, score: story.score || 0, viral: story.viral || 0, trending: story.trending || [], src, outlets,
-    photoPool: pool, photoUse: photos.map(keepPhoto), photoUrl: (photos[0] || {}).url || '', credit: (photos[0] || {}).credit || '' };
+    photoPool: pics.photoPool, photoTerms: pics.photoTerms, photoUse: photos.map(keepPhoto), photoUrl: (photos[0] || {}).url || '', credit: (photos[0] || {}).credit || '' };
 }
 
 // what we remember about a draft while it waits in Discord
 function keepDraft(I, d, msgId, extra = {}) {
   I.drafts.push({ id: d.id, msgId, template: d.template, headline: d.headline, caption: d.caption, createdAt: Date.now(), status: CFG.autoPost ? 'approved' : 'pending', approvedAt: Date.now(),
-    copy: d.copy, src: d.src, photoUrl: d.photoUrl || '', credit: d.credit || '', outlets: d.outlets || [], photoPool: d.photoPool || [], photoUse: d.photoUse || [], ...extra });
+    copy: d.copy, src: d.src, photoUrl: d.photoUrl || '', credit: d.credit || '', outlets: d.outlets || [], photoPool: d.photoPool || [], photoUse: d.photoUse || [], photoTerms: d.photoTerms || [], ...extra });
 }
 
 async function sendPreview(dc, I, d, sample) {
@@ -410,7 +472,7 @@ const EDIT_HELP = [
   '• Say what to fix in plain words, like "take out the Moon part" or "make the title shorter". The AI redoes the post, using only facts from the articles.',
   '• Change words yourself: "old words" -> "new words" (one change per line). Works on the slides and the caption.',
   '• Write the whole caption yourself: caption: your caption here (emojis are taken out: captions never have them)',
-  '• Pictures: say "find pics" and the bot searches online for free photos that fit the story (or pick the words: "find pics of Kalahari elephants"). "different photo" swaps in other photos it already found, or attach your own picture. Add "slide 2" to put it on slide 2.',
+  '• Pictures: say "find pics" and the bot searches online for free photos that fit the story (or pick the words: "find pics of Kalahari elephants"). "different photo" swaps in other photos it already found, or attach your own picture. Add "slide 2" to put it on slide 2. Every picture spot gets a photo and no photo is used twice.',
   'The new version shows up here within about 5 minutes. React ✅ on the new version to post it.',
   '🗑️ Already posted and needs to come down? Reply "delete" to the "Posted on Instagram" message, or send "delete" with the post\'s Instagram link.',
 ].join('\n');
@@ -500,7 +562,7 @@ async function checkDeletes(dc, I, botId) {
       await deleteMedia({ token: CFG.igToken, mediaId: x.mediaId });
       x.status = 'deleted'; x.deletedAt = Date.now(); x.confirmedBy = users[0].username;
       const p = I.posted.find(p => p.mediaId === x.mediaId);
-      if (p) p.deleted = Date.now();
+      if (p) { p.deleted = Date.now(); I.usedPhotos = (I.usedPhotos || []).filter(u => u.post !== p.id); } // its photos can be used again
       await say(`🗑️ Deleted from Instagram (confirmed by ${users[0].username}).`);
       log('DELETED:', x.permalink || x.mediaId);
     } catch (e) {
@@ -591,7 +653,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
     const where = photoSpotsFor(d.template, copy || {}, text);
     if (atts.length) {
       const mine = atts.slice(0, where.length);
-      mine.forEach((a, i) => { use[where[i]] = { url: a.url, credit: '' }; });
+      mine.forEach((a, i) => { use[where[i]] = { url: a.url, credit: '', mine: true }; });
       picWhat = `put in your ${mine.length === 1 ? 'picture' : mine.length + ' pictures'}`;
     } else if (picAsk) {
       const wantsSwap = /\b(different|another|other|change|swap|replace|new|better|instead)\b/i.test(text);
@@ -655,6 +717,25 @@ async function handleEdit(dc, I, d, m, renderOk) {
     photos = await loadPhotosAt(use);
     const lost = use.filter(Boolean).length - photos.filter(Boolean).length;
     if (lost) what += ` (${lost} picture${lost > 1 ? 's' : ''} couldn't be downloaded)`;
+    // every picture spot gets a photo, and never the same photo twice
+    const spots = PHOTO_SPOTS[d.template] || 1;
+    await printsFor(photos);
+    const kept = [];
+    let repeats = 0;
+    for (const i of [...photos.keys()].sort((a, b) => (isMine(photos[b]) - isMine(photos[a])) || a - b)) { // their own pictures win, then the earlier spot
+      if (!photos[i]) continue;
+      if (isRepeat(photos[i], kept)) { photos[i] = null; repeats++; } else kept.push(photos[i]);
+    }
+    if (repeats) { log(`  took out ${repeats} repeated photo${repeats > 1 ? 's' : ''}`); what += ` (took out ${repeats === 1 ? 'a photo that was in the post twice' : repeats + ' photos that were in the post twice'})`; }
+    const emptyBefore = emptySpots(photos, spots).length;
+    if (emptyBefore) {
+      await fillFrom(photos, spots, d.photoPool || [], I.usedPhotos || []);
+      if (emptySpots(photos, spots).length) await searchUntilFull(d, copy, photos, spots, I.usedPhotos || []);
+      const filled = emptyBefore - emptySpots(photos, spots).length, left = emptySpots(photos, spots).length;
+      if (filled) what += ` (filled ${filled} empty picture spot${filled > 1 ? 's' : ''} with new photos)`;
+      if (left) what += ` (couldn't find photos for ${left} spot${left > 1 ? 's' : ''}: reply with your own picture attached to fill ${left > 1 ? 'them' : 'it'})`;
+    }
+    for (let i = 0; i < spots; i++) if (!photos[i]) photos[i] = null;
     const made = await renderPost(d.template, copy, { ...photoCtx(photos), sources: copy.sources }, dir);
     files = made.map((f, i) => { const n = path.join(dir, `brief-${d.id}-v${v}-${i + 1}.jpg`); fs.renameSync(f, n); return n; });
   } else {
@@ -772,6 +853,7 @@ async function publishApproved(dc, I) {
       await waitPublic(urls[0]);
       const res = await publishCarousel({ token: CFG.igToken, userId: CFG.igUser, imageUrls: urls, caption: noEmoji(d.caption), aiLabel: CFG.aiLabel });
       d.status = 'posted'; d.postedAt = Date.now(); d.permalink = res.permalink;
+      rememberPhotos(I, d); // later posts won't reuse these photos
       I.posted.push({ id: d.id, template: d.template, at: Date.now(), permalink: res.permalink, mediaId: res.id });
       const done = await reply(dc, d, `✅ Posted on Instagram${res.permalink ? ': ' + res.permalink : '!'}\nAdd music from the Instagram app if you want (the API can't add songs).\nNeed it gone? Reply "delete" to this message.`);
       if (done) d.postedMsgId = done.id;
