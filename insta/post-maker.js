@@ -174,14 +174,14 @@ ABOUT THE ARTICLES: ${f.chars.toLocaleString('en-US')} characters, ${f.numbers} 
 
 FORMATS:
 - "meme": something funny, absurd or blunt that someone really said: a comeback, a one-word answer, a wild quote. The post is a setup and a punchline in their exact words. Needs at least 2 direct quotes. Light stories only.
-- "twist": an ironic or surprising story with a twist or an unexpected connection (a coincidence, "you won't believe who", the opposite of what you'd expect).
-- "shock": jaw-dropping news people will react to: a big first, a huge change, a breakthrough, a bold move. One huge headline.
+- "twist": an ironic or surprising story: an unexpected pairing or connection (two people or things you'd never put together, "you won't believe who"), a coincidence, or the opposite of what you'd expect.
+- "shock": jaw-dropping news people will react to: a big first, a record, a huge change, a breakthrough, someone powerful suddenly ousted or quitting. One huge headline.
 - "serious": important serious news (politics, conflict, policy, the economy, a death) that a calm, clear newspaper headline tells best.
 - "story": something that unfolds in 3-6 moments or steps (a chain of events, how it happened, a race against time), each easy to show with a photo.
 - "stats": a longer story with at least 4 meaningful numbers (amounts, counts, percentages) that show how big it is.
 - "explainer": a longer, complicated story with two sides or key players and open questions.
-How to choose: a longer story whose value is in its numbers -> "stats"; a longer story whose value is in explaining a complicated situation with sides -> "explainer". Otherwise go by the story's HOOK (the one thing that would make a teen stop scrolling): a funny or blunt real quote -> "meme"; an irony, a coincidence or an absurd detail -> "twist"; one jaw-dropping fact or first -> "shock"; a chain of events -> "story"; important news with no playful angle -> "serious".
-Examples: "China cracks down on 'bossy CEO' and time-travel plots in short dramas" -> twist (absurd detail). "China drafts rules for relationships between humans and robots" -> shock. "Senators grill a tech CEO over chips smuggled to China" -> serious. "How a hiker survived 3 days lost in the mountains" -> story.
+How to choose: a longer story whose value is in its numbers -> "stats"; a longer story whose value is in explaining a complicated situation with sides -> "explainer". Otherwise go by the story's HOOK (the one thing that would make a teen stop scrolling): a funny or blunt real quote -> "meme"; an irony, a coincidence, an unexpected pairing or an absurd detail -> "twist"; one jaw-dropping fact, first or record -> "shock"; a chain of events -> "story"; important news with no playful angle -> "serious".
+Examples: "China cracks down on 'bossy CEO' and time-travel plots in short dramas" -> twist (absurd detail). "China drafts rules for relationships between humans and robots" -> shock. "Senators grill a tech CEO over chips smuggled to China" -> serious. "How a hiker survived 3 days lost in the mountains" -> story. "A pop star and a prime minister team up for a charity song" -> twist (unexpected pairing).
 Never pick "meme" or "twist" for deaths, disasters, violence or other tragedies.
 Return JSON: {"format": "meme|twist|shock|serious|story|stats|explainer", "why": "a few words about this story's hook"}` }], { maxTokens: 700, temperature: 0 });
       if (FORMATS[r && r.format]) { format = r.format; why = String(r.why || '').slice(0, 80); }
