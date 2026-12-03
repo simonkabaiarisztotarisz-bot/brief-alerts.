@@ -1,6 +1,6 @@
 // Brief — turns post text (copy) into Instagram slides (1080x1350 JPGs).
 // Each template slide is a background picture made ahead of time (templates/A, B, C).
-// This file writes the words and the article photo on top, then takes a screenshot
+// This file writes the words and the photos on top, then takes a screenshot
 // with Chrome (GitHub's Ubuntu machines already have Google Chrome installed).
 'use strict';
 const fs = require('fs');
@@ -39,6 +39,8 @@ li:first-child{margin-top:0}
 li::marker{font-size:.9em}
 .photo{position:absolute;overflow:hidden;background:#ddd}
 .photo img{width:100%;height:100%;object-fit:cover;object-position:center 30%;display:block}
+.pcred{position:absolute;right:10px;bottom:10px;max-width:calc(100% - 20px);padding:4px 9px;border-radius:6px;background:rgba(0,0,0,.6);color:#fff;font:700 15px/1.25 'Archivo';white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcred.mid{right:auto;left:50%;transform:translateX(-50%);bottom:46px}
 `;
 
 // ── text helpers ──────────────────────────────────────────────────
@@ -57,6 +59,14 @@ const tag = (xy, text = 'BRIEF · WORLD NEWS') => xy ? `<div class="tag" style="
 const SWIPE = 'SWIPE FOR THE FULL STORY →';
 // a title that shrinks on its own until it fits in `lines` lines (sizes in px, not tied to the body text)
 const ttl = (html, max, min, lines, style) => `<div class="ttl arch" data-max="${max}" data-min="${min}" data-lines="${lines}" style="${style}">${html}</div>`;
+
+// a photo in one of the template's picture spots, with a small "Photo via ..." label on it
+function photoSpot(L, p, circle) {
+  if (!L || !p || !p.src) return '';
+  const [x, y, w, h, r] = L;
+  const label = p.credit ? `<div class="pcred${circle ? ' mid' : ''}">Photo via ${esc(p.credit)}</div>` : '';
+  return `<div class="photo" style="${box([x, y, w, h])};border-radius:${circle ? '50%' : (r || 0) + 'px'}"><img src="${p.src}">${label}</div>`;
+}
 
 function photoBox(L, src, ring) {
   if (!src) return '';
@@ -126,7 +136,7 @@ function slideBody(t, name, L, c, ctx) {
       if (isB4) inner += `<div class="${font}" style="margin-top:1em;color:#111;font-size:.82em">${sources}</div>`;
       const bmax = L.body_font === 'archivo' ? 50 : t === 'A' ? 52 : 48; // short text grows to fill the card, long text shrinks
       out.push(`<div ${fit(bmax, 19)} style="${box(L.box)}">${inner}</div>`);
-      if (L.kind === 'bullets_c' && ctx.photo2) out.push(photoBox(L.photo, ctx.photo2));
+      if (L.kind === 'bullets_c') out.push(photoSpot(L.photo, ctx.photos[1] || (ctx.photo2 && { src: ctx.photo2 })));
       out.push(tag(L.tag));
       break;
     }
@@ -154,6 +164,7 @@ function slideBody(t, name, L, c, ctx) {
         <ul class="anton" style="margin-top:.7em;color:${L.body_color}">${items}</ul>
         <div class="anton" style="margin-top:1.1em;color:#111">We'll update as more comes out.</div>
         <div class="anton" style="color:#111"><span style="color:${L.label_color}">Sources</span>: ${esc(c.sources || ctx.sources || '')}</div></div>`);
+      out.push(photoSpot(L.photo_circle, ctx.photos[4], true));
       break;
     }
     case 'two': {
@@ -162,6 +173,8 @@ function slideBody(t, name, L, c, ctx) {
         <div class="anton pts" style="margin-top:.5em;color:${L.body_color}">${String(p.text || '').split(/\n+/).map(x => `<p>${rich(x, '#D9B441')}</p>`).join('')}</div>`;
       out.push(`<div ${fit(50, 16)} style="${box(L.top)}">${part(a, L.top_color)}</div>`);
       out.push(`<div ${fit(50, 16)} style="${box(L.bottom)}">${part(b, L.bottom_color)}</div>`);
+      out.push(photoSpot(L.photo_top, ctx.photos[2]));
+      out.push(photoSpot(L.photo_bottom, ctx.photos[3]));
       break;
     }
     case 'recruit': {
@@ -213,6 +226,13 @@ function slidesFor(t, c) {
   });
 }
 
+// which picture spots are on slide n (counting from 1) of this post
+const SPOT_INDEX = { cover: [0], cover_b: [0], cover_c: [0], bullets_c: [1], two: [2, 3], next_c: [4] };
+function spotsOnSlide(template, copy, n) {
+  const name = slidesFor(template, copy)[n - 1];
+  return name ? (SPOT_INDEX[LAYOUTS[template][name].kind] || []).filter(i => i < (PHOTO_SPOTS[template] || 1)) : [];
+}
+
 function chromePath() {
   const tries = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'];
@@ -227,7 +247,9 @@ function dateET(d = new Date()) {
   return `${M[Number(g('month')) - 1]} ${g('day')}, ${g('year')}`;
 }
 
-// copy = the post text, ctx = { photo, photo2 (data: URLs), credit, sources, date }
+// copy = the post text, ctx = { photo (data: URL), credit, photos: [{ src, credit }] for the other picture spots, sources, date }
+// Template C has 5 picture spots (cover, slide 2, two on the "two sides" slide, the circle on the last slide); A and B have 1 (the cover).
+const PHOTO_SPOTS = { A: 1, B: 1, C: 5 };
 async function renderPost(template, copy, ctx, outDir) {
   const { chromium } = require('playwright-core');
   fs.mkdirSync(outDir, { recursive: true });
@@ -240,7 +262,7 @@ async function renderPost(template, copy, ctx, outDir) {
       const L = LAYOUTS[template][names[i]];
       const bg = `data:image/jpeg;base64,${b64(path.join(TPL, template, names[i] + '.jpg'))}`;
       const html = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>
-        <img class="bg" src="${bg}">${slideBody(template, names[i], L, copy, { date: dateET(), ...ctx })}</body></html>`;
+        <img class="bg" src="${bg}">${slideBody(template, names[i], L, copy, { date: dateET(), photos: [], ...ctx })}</body></html>`;
       await page.setContent(html, { waitUntil: 'load' });
       await page.evaluate(() => document.fonts.ready);
       const overflow = await page.evaluate(FIT);
@@ -256,7 +278,7 @@ async function renderPost(template, copy, ctx, outDir) {
 // is the slide maker installed in this run? (GitHub only installs it when there's something to draw)
 function canRender() { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } }
 
-module.exports = { renderPost, slidesFor, dateET, canRender, TEMPLATES: Object.keys(LAYOUTS.order) };
+module.exports = { renderPost, slidesFor, spotsOnSlide, dateET, canRender, PHOTO_SPOTS, TEMPLATES: Object.keys(LAYOUTS.order) };
 
 // Try it:  node insta/render.js insta/fixtures/sample-copy.json A out/
 if (require.main === module) {

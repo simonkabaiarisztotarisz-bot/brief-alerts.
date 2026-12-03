@@ -26,7 +26,7 @@
 //    MAX_POSTS_PER_DAY (2) MIN_HOURS_BETWEEN_POSTS (3) POST_HOURS (7-22)
 //    POST_MIN_SCORE (7) VIRAL_MIN_SCORE (7) TREND_MIN_TRAFFIC (200) TREND_CHECK_HOURS (2)
 //    USE_TRENDS (true) MAX_DRAFTS_PER_DAY (4)
-//    DRAFT_EXPIRE_HOURS (12) USE_ARTICLE_PHOTOS (true) AUTO_POST (false) AI_LABEL (false)
+//    DRAFT_EXPIRE_HOURS (12) USE_ARTICLE_PHOTOS (true) USE_FREE_PHOTOS (true) AUTO_POST (false) AI_LABEL (false)
 //
 //  Run:
 //    node insta/post-maker.js                 normal run (after the alerts check)
@@ -41,13 +41,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { gatherSources, fetchImage } = require('./sources');
+const { gatherSources, fetchImage, commonsPhotos } = require('./sources');
 const { writePost, editPost, buildCaption, groqJSON, normalize } = require('./writer');
 const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
 const { publishCarousel, whoAmI, deleteMedia, findMediaByCode, deletePermission } = require('./instagram');
-const { renderPost, canRender, TEMPLATES } = require('./render');
+const { renderPost, canRender, spotsOnSlide, PHOTO_SPOTS, TEMPLATES } = require('./render');
 
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
@@ -80,6 +80,7 @@ const CFG = {
   scoutEveryHours: num(process.env.TREND_CHECK_HOURS, 2),
   useTrends: bool(process.env.USE_TRENDS, true),
   usePhotos: bool(process.env.USE_ARTICLE_PHOTOS, true),
+  useFreePhotos: bool(process.env.USE_FREE_PHOTOS, true), // Wikimedia Commons photos of the places and people in a story
   autoPost: bool(process.env.AUTO_POST, false),
   aiLabel: bool(process.env.AI_LABEL, false),
   tz: process.env.TIMEZONE || 'America/New_York',
@@ -108,7 +109,7 @@ function prune(I) {
   I.posted = I.posted.filter(p => now - p.at < 30 * 24 * HOUR);
   I.deletes = I.deletes.filter(x => now - x.at < 7 * 24 * HOUR);
   // the slide text and article text are only kept while a draft can still be changed
-  for (const d of I.drafts) if (d.status !== 'pending' && d.status !== 'approved') { delete d.copy; delete d.src; }
+  for (const d of I.drafts) if (d.status !== 'pending' && d.status !== 'approved') { delete d.copy; delete d.src; delete d.photoPool; }
 }
 
 const dayKey = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: CFG.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
@@ -183,6 +184,53 @@ function whyNotDraft(I) {
 }
 
 // ── making a draft ────────────────────────────────────────────────
+// ── photos ────────────────────────────────────────────────────────
+// candidates in order: each article's lead photo, the articles' other photos, then free photos of the places/people in the story
+async function photoPool(sources, ideas) {
+  const pool = [], seen = new Set();
+  const add = (p) => { if (p && p.url && !seen.has(p.url)) { seen.add(p.url); pool.push(p); } };
+  if (CFG.usePhotos) {
+    for (const s of sources) { const u = (s.images || [])[0] || s.image; if (u) add({ url: u, credit: s.outlet }); }
+    for (const s of sources) for (const u of (s.images || []).slice(1)) add({ url: u, credit: s.outlet });
+  }
+  if (CFG.useFreePhotos) for (const term of (ideas || []).slice(0, 3)) {
+    try { for (const p of await commonsPhotos(term, 2)) add(p); } catch (e) { log(`  no free photos for "${term}": ${e.message}`); }
+  }
+  return pool.slice(0, 14);
+}
+// downloads `count` photos, trying `first` before the rest of the pool and skipping any that fail
+async function loadPhotos(pool, count, first = []) {
+  const out = [], tried = new Set();
+  for (const p of [...first, ...pool]) {
+    if (out.length >= count) break;
+    if (!p || !p.url || tried.has(p.url)) continue;
+    tried.add(p.url);
+    try { out.push({ ...p, src: await fetchImage(p.url) }); } catch (e) { log(`  photo not used (${p.credit || 'attached'}): ${e.message}`); }
+  }
+  return out;
+}
+// the same, for photos that already have a spot each (use[i] = the photo for spot i, empty = the template icon stays)
+async function loadPhotosAt(use) {
+  const out = [];
+  for (let i = 0; i < use.length; i++) {
+    const p = use[i];
+    out[i] = null;
+    if (p && p.url) try { out[i] = { ...p, src: await fetchImage(p.url) }; } catch (e) { log(`  photo not used (${p.credit || 'attached'}): ${e.message}`); }
+  }
+  return out;
+}
+const photoCtx = (photos) => ({ photo: photos[0] ? photos[0].src : null, credit: photos[0] ? photos[0].credit : '', photos });
+const photoCredits = (photos) => photos.filter(p => p && p.attribution).map(p => p.attribution);
+const keepPhoto = (p) => { if (!p) return null; const { src, ...rest } = p; return rest; };
+function photoLine(d) {
+  const use = (d.photoUse || []).filter(Boolean), spots = PHOTO_SPOTS[d.template] || 1;
+  if (!use.length) return '📷 No photos found, so the slides show the template icons. Reply with a picture attached to add one.';
+  const by = {};
+  for (const p of use) by[p.credit || 'you'] = (by[p.credit || 'you'] || 0) + 1;
+  const empty = spots - use.length;
+  return `📷 Photos: ${Object.entries(by).map(([k, n]) => `${n} from ${k}`).join(', ')}${empty > 0 ? ` (${empty} spot${empty > 1 ? 's' : ''} still show icons)` : ''}`;
+}
+
 async function makeDraft(I, story, template) {
   const id = story.id || 'p' + Date.now().toString(36);
   log(`Making an Instagram draft in template ${template}: ${story.headline}`);
@@ -190,28 +238,24 @@ async function makeDraft(I, story, template) {
   if (!sources.length) throw new Error("couldn't read any of the articles (the sites blocked the bot or the pages were too short)");
   if (!story.headline) story.headline = sources[0].title;
   const { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
-  let photo = null, credit = '', photoUrl = '';
-  if (CFG.usePhotos) {
-    for (const s of sources) {
-      if (!s.image) continue;
-      try { photo = await fetchImage(s.image); credit = s.outlet; photoUrl = s.image; break; } catch (e) { log(`  photo from ${s.outlet} not used: ${e.message}`); }
-    }
-  }
+  const pool = await photoPool(sources, copy.photo_ideas);
+  const photos = await loadPhotos(pool, PHOTO_SPOTS[template] || 1);
   const outlets = [...new Set(sources.map(s => s.outlet))];
   copy.sources = outlets.join(', ');
   const outDir = CFG.dry ? path.resolve('out', id) : fs.mkdtempSync(path.join(os.tmpdir(), 'brief-post-'));
-  const files = await renderPost(template, copy, { photo, credit, sources: copy.sources }, outDir);
+  const files = await renderPost(template, copy, { ...photoCtx(photos), sources: copy.sources }, outDir);
   const named = files.map((f, i) => { const n = path.join(outDir, `brief-${id}-${i + 1}.jpg`); fs.renameSync(f, n); return n; });
-  const caption = buildCaption(copy, template, outlets);
+  const caption = buildCaption(copy, template, outlets, photoCredits(photos));
   // kept with the draft so a reply in Discord can change it later
   const src = sources.map(s => ({ outlet: s.outlet, title: s.title, text: s.text.slice(0, Math.floor(7000 / sources.length)) }));
-  return { id, template, copy, caption, files: named, problems, removedNumbers, headline: story.headline, links: story.links, score: story.score || 0, viral: story.viral || 0, trending: story.trending || [], src, photoUrl, credit, outlets };
+  return { id, template, copy, caption, files: named, problems, removedNumbers, headline: story.headline, links: story.links, score: story.score || 0, viral: story.viral || 0, trending: story.trending || [], src, outlets,
+    photoPool: pool, photoUse: photos.map(keepPhoto), photoUrl: (photos[0] || {}).url || '', credit: (photos[0] || {}).credit || '' };
 }
 
 // what we remember about a draft while it waits in Discord
 function keepDraft(I, d, msgId, extra = {}) {
   I.drafts.push({ id: d.id, msgId, template: d.template, headline: d.headline, caption: d.caption, createdAt: Date.now(), status: CFG.autoPost ? 'approved' : 'pending', approvedAt: Date.now(),
-    copy: d.copy, src: d.src, photoUrl: d.photoUrl || '', credit: d.credit || '', outlets: d.outlets || [], ...extra });
+    copy: d.copy, src: d.src, photoUrl: d.photoUrl || '', credit: d.credit || '', outlets: d.outlets || [], photoPool: d.photoPool || [], photoUse: d.photoUse || [], ...extra });
 }
 
 async function sendPreview(dc, I, d, sample) {
@@ -224,6 +268,7 @@ async function sendPreview(dc, I, d, sample) {
     d.problems && d.problems.length ? `🔎 Fact check found and fixed: ${d.problems.slice(0, 3).map(p => p.slice(0, 110)).join(' / ')}` : '🔎 Fact check: nothing flagged',
     d.removedNumbers && d.removedNumbers.length ? `✂️ Took out numbers it couldn't find in the articles: ${d.removedNumbers.join(', ')}` : '',
     src ? `Sources: ${src}` : '',
+    d.photoUse ? photoLine(d) : '',
     sample ? "🧪 This is a sample to test the setup. Reacting to it won't post anything."
       : CFG.autoPost ? '🤖 AUTO_POST is on, so this posts on the next run. React ❌ now to stop it.'
         : `React ✅ to post it on Instagram or ❌ to skip it. Posts today: ${postsToday(I)}/${CFG.maxPerDay}`,
@@ -292,6 +337,7 @@ const EDIT_HELP = [
   '• Say what to fix in plain words, like "take out the Moon part" or "make the title shorter". The AI redoes the post, using only facts from the articles.',
   '• Change words yourself: "old words" -> "new words" (one change per line). Works on the slides and the caption.',
   '• Write the whole caption yourself: caption: your caption here',
+  '• Pictures: say "add pictures" or "different photo" to use other photos from the articles, or attach your own picture (add "slide 2" to put it on slide 2).',
   'The new version shows up here within about 5 minutes. React ✅ on the new version to post it.',
   '🗑️ Already posted and needs to come down? Reply "delete" to the "Posted on Instagram" message, or send "delete" with the post\'s Instagram link.',
 ].join('\n');
@@ -417,6 +463,13 @@ function swapInCopy(copy, a, b) {
   return hits;
 }
 
+// the picture spots a request is about: the ones on "slide N", or all of them starting with the cover
+function photoSpotsFor(template, copy, text) {
+  const m = String(text || '').match(/\bslide\s*(\d)\b/i);
+  const onSlide = m && !/\b(cover|first slide)\b/i.test(text) ? spotsOnSlide(template, copy, Number(m[1])) : [];
+  return onSlide.length ? onSlide : [0, 1, 2, 3, 4].slice(0, PHOTO_SPOTS[template] || 1);
+}
+
 // returns 'done', or 'later' when the change needs the slide maker and it isn't installed in this run
 async function handleEdit(dc, I, d, m, renderOk) {
   const text = cleanText(m.content);
@@ -426,14 +479,17 @@ async function handleEdit(dc, I, d, m, renderOk) {
   thread(m.id);
   const answer = async (t) => { const r = await answerTo(dc, m, t); thread(r && r.id); return r; };
   if (CFG.approvers.length && !CFG.approvers.includes(m.author.id)) return 'done';
-  if (!text) { await answer("I couldn't read that reply. Keep the @ mention on when you reply (it's on by default), or turn on Message Content Intent for the bot (see the README)."); return 'done'; }
+  const atts = (m.attachments || []).filter(a => /^image\/(jpeg|png|webp)/i.test(a.content_type || '') || /\.(jpe?g|png|webp)$/i.test(a.filename || ''));
+  if (!text && !atts.length) { await answer("I couldn't read that reply. Keep the @ mention on when you reply (it's on by default), or turn on Message Content Intent for the bot (see the README)."); return 'done'; }
   if (/^\W*(help|commands?|\?)\W*$/i.test(text)) { await answer(EDIT_HELP); return 'done'; }
   // "looks good", "nice 🔥" and emoji-only replies aren't change requests
-  if (/^(ok(ay)?|k|nice|good|great|cool|lgtm|looks? (good|great|fine)|yes|yep|yeah|no|nope|thanks?( you)?|ty|perfect|love (it|this)|lol|haha|wow|fire)\b[\s\W]*$/iu.test(text) || /^[\p{Extended_Pictographic}\s\u200d\ufe0f]+$/u.test(text)) return 'done';
+  if (!atts.length && (/^(ok(ay)?|k|nice|good|great|cool|lgtm|looks? (good|great|fine)|yes|yep|yeah|no|nope|thanks?( you)?|ty|perfect|love (it|this)|lol|haha|wow|fire)\b[\s\W]*$/iu.test(text) || /^[\p{Extended_Pictographic}\s\u200d\ufe0f]+$/u.test(text))) return 'done';
   if ((d.edits || 0) >= 15) { await answer('This draft has been changed 15 times already. Tap ❌ and make a new one.'); return 'done'; }
 
   let copy = d.copy ? JSON.parse(JSON.stringify(d.copy)) : null;
   let cap = d.captionOverride || '', outlets = [...(d.outlets || [])], what = '', removed = [], slidesChanged = false;
+  const oldUse = d.photoUse || (d.photoUrl ? [{ url: d.photoUrl, credit: d.credit }] : []);
+  let use = oldUse.map(p => (p ? { ...p } : null)), picWhat = '', picFail = '';
   const capMatch = text.match(/^\s*caption\s*:\s*([\s\S]+)$/i);
   const swaps = [...text.matchAll(/["“”]([^"“”\n]+)["“”]\s*(?:->|→|=>)\s*["“”]([^"“”\n]*)["“”]/g)].map(x => [x[1], x[2]]);
   if (capMatch) {
@@ -454,19 +510,50 @@ async function handleEdit(dc, I, d, m, renderOk) {
     const done = swaps.filter(([a]) => !missing.includes(a));
     what = 'changed ' + done.map(([a, b]) => `"${a}" → "${b}"`).join(', ') + (missing.length ? ` (couldn't find ${missing.map(x => `"${x}"`).join(', ')})` : '');
   } else {
-    if (!copy || !d.src) { await answer("I can't redo this draft with the AI because it was made before editing was added. You can still change words yourself with \"old\" -> \"new\", or tap ❌ and make a new one."); return 'done'; }
-    if (!CFG.groqKey) { await answer('The AI key is missing, so I can only do "old" -> "new" changes right now.'); return 'done'; }
+    if (!copy || !d.src) { await answer("I can't redo this draft because it was made before editing was added. You can still change words yourself with \"old\" -> \"new\", or tap ❌ and make a new one."); return 'done'; }
     if (!renderOk) return 'later';
-    try {
-      const r = await editPost(CFG.groqKey, { headline: d.headline }, d.src, copy, text);
-      const { sources: _s, ...before } = copy;
-      if (JSON.stringify(normalize(r.copy)) === JSON.stringify(normalize(before))) { await answer("Nothing in the text changed, so there's no new version. I can only edit the words on the slides and in the caption, using facts from the articles. The pictures and icons come from the template, so I can't swap those."); return 'done'; }
-      copy = { ...r.copy, sources: copy.sources };
-      removed = r.removedNumbers;
-      what = r.note || 'made the change';
-      slidesChanged = true;
-      if (/caption/i.test(text)) cap = ''; // they asked about the caption, so the AI's new caption replaces a hand-written one
-    } catch (e) { await answer(`⚠️ Couldn't make that change: ${e.message}. Try again, or change the words yourself with "old" -> "new".`); return 'done'; }
+    // pictures: their own attached pictures, or other photos the bot found for this story
+    const spots = PHOTO_SPOTS[d.template] || 1;
+    const picAsk = atts.length > 0 || /\b(pic|pics|picture|pictures|photo|photos|image|images|img|imgs|icon|icons|magnifying)\b/i.test(text);
+    const where = photoSpotsFor(d.template, copy || {}, text);
+    if (atts.length) {
+      const mine = atts.slice(0, where.length);
+      mine.forEach((a, i) => { use[where[i]] = { url: a.url, credit: '' }; });
+      picWhat = `put in your ${mine.length === 1 ? 'picture' : mine.length + ' pictures'}`;
+    } else if (picAsk) {
+      const unused = (d.photoPool || []).filter(p => !use.some(u => u && u.url === p.url));
+      const empty = where.filter(i => !use[i]), filled = where.filter(i => use[i]);
+      const wantsSwap = /\b(different|another|other|change|swap|replace|new|better|instead)\b/i.test(text);
+      if (empty.length && unused.length) {
+        const add = empty.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; return unused[k]; });
+        picWhat = `added ${add.length} more photo${add.length > 1 ? 's' : ''} (${[...new Set(add.map(p => p.credit))].join(', ')})`;
+      } else if (wantsSwap && filled.length && unused.length) {
+        const swap = filled.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; return i; });
+        picWhat = `swapped in ${swap.length === 1 ? 'a different photo' : swap.length + ' different photos'}`;
+      } else if (!unused.length) picFail = "I couldn't find any more photos for this story. Reply to the draft with a picture attached and I'll put it on the slides.";
+      else picFail = spots === 1
+        ? 'This template only has room for one photo (on the cover). Say "different photo" to swap it, or reply with your own picture attached.'
+        : 'Every picture spot already has a photo. Say "different photo" to swap them, or reply with your own picture attached.';
+    }
+    let textNote = '';
+    if (CFG.groqKey && text && !(atts.length && text.split(/\s+/).length <= 6)) {
+      try {
+        const r = await editPost(CFG.groqKey, { headline: d.headline }, d.src, copy, text, d.template);
+        const { sources: _s, ...before } = copy;
+        if (JSON.stringify(normalize(r.copy)) !== JSON.stringify(normalize(before))) {
+          copy = { ...r.copy, sources: copy.sources };
+          removed = r.removedNumbers;
+          textNote = r.note || 'changed the text';
+          if (/caption/i.test(text)) cap = ''; // they asked about the caption, so the AI's new caption replaces a hand-written one
+        }
+      } catch (e) { if (!picWhat) { await answer(`⚠️ Couldn't make that change: ${e.message}. Try again, or change the words yourself with "old" -> "new".`); return 'done'; } }
+    }
+    if (!picWhat && !textNote) {
+      await answer(picFail || "Nothing in the text changed, so there's no new version. I can edit the words on the slides and in the caption (using facts from the articles), and the pictures: say \"add pictures\" or attach your own.");
+      return 'done';
+    }
+    what = [picWhat, textNote].filter(Boolean).join('; ');
+    slidesChanged = true;
   }
   if (slidesChanged && !renderOk) return 'later';
 
@@ -474,15 +561,17 @@ async function handleEdit(dc, I, d, m, renderOk) {
   const v = (d.edits || 0) + 2;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-edit-'));
   let files;
+  let photos = null;
   if (slidesChanged) {
-    let photo = null;
-    if (d.photoUrl) { try { photo = await fetchImage(d.photoUrl); } catch (e) { log('  photo not used:', e.message); } }
-    const made = await renderPost(d.template, copy, { photo, credit: d.credit, sources: copy.sources }, dir);
+    photos = await loadPhotosAt(use);
+    const lost = use.filter(Boolean).length - photos.filter(Boolean).length;
+    if (lost) what += ` (${lost} picture${lost > 1 ? 's' : ''} couldn't be downloaded)`;
+    const made = await renderPost(d.template, copy, { ...photoCtx(photos), sources: copy.sources }, dir);
     files = made.map((f, i) => { const n = path.join(dir, `brief-${d.id}-v${v}-${i + 1}.jpg`); fs.renameSync(f, n); return n; });
   } else {
     files = await downloadSlides(dc, d.msgId, dir, `brief-${d.id}-v${v}-`);
   }
-  const caption = cap || buildCaption(copy, d.template, outlets);
+  const caption = cap || buildCaption(copy, d.template, outlets, photoCredits(photos || d.photoUse || []));
   const lines = [
     `✏️ **Updated version** (asked by ${who}): ${what}`.slice(0, 500),
     `**${d.headline}**`,
@@ -504,6 +593,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
   d.oldMsgIds = [...(d.oldMsgIds || []), d.msgId].slice(-20);
   d.msgId = msg.id;
   if (copy) d.copy = copy;
+  if (photos) { d.photoUse = photos.map(keepPhoto); d.photoUrl = photos[0] ? photos[0].url : ''; d.credit = photos[0] ? photos[0].credit : ''; }
   if (cap) d.captionOverride = cap; else delete d.captionOverride;
   d.outlets = outlets;
   d.caption = caption;
@@ -515,6 +605,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
 async function handleMessage(dc, I, m, renderOk) {
   const ref = m.message_reference && m.message_reference.message_id;
   const d = draftFor(I, ref);
+  if (d && d.seen && byId(m.id, d.seen) <= 0) return 'done';
   const ask = deleteAsk(cleanText(m.content));
   const toBot = d || (m.referenced_message && m.referenced_message.author && m.referenced_message.author.bot);
   if (ask && (ask.code || toBot)) return askDelete(dc, I, m, d, ask); // "delete" replies to people's messages are just chat

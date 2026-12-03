@@ -1,5 +1,5 @@
 // Reads the news articles behind an alert: the article text (so the AI only
-// uses real facts) and the main photo.
+// uses real facts) and its photos.
 'use strict';
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -56,6 +56,55 @@ function paragraphs(html) {
   return len(inArt) > 500 && len(inArt) >= 0.6 * len(all) ? inArt : all;
 }
 
+// real names for sites that don't say their own name on the page
+const OUTLETS = {
+  'bbc.com': 'BBC News', 'bbc.co.uk': 'BBC News', 'cnn.com': 'CNN', 'nytimes.com': 'The New York Times', 'reuters.com': 'Reuters',
+  'apnews.com': 'AP News', 'npr.org': 'NPR', 'theguardian.com': 'The Guardian', 'aljazeera.com': 'Al Jazeera',
+  'washingtonpost.com': 'The Washington Post', 'cbsnews.com': 'CBS News', 'nbcnews.com': 'NBC News', 'abcnews.go.com': 'ABC News',
+  'foxnews.com': 'Fox News', 'cnbc.com': 'CNBC', 'dw.com': 'DW', 'france24.com': 'France 24', 'bloomberg.com': 'Bloomberg',
+  'wsj.com': 'The Wall Street Journal', 'politico.com': 'Politico', 'axios.com': 'Axios', 'usatoday.com': 'USA Today',
+  'time.com': 'TIME', 'latimes.com': 'Los Angeles Times', 'independent.co.uk': 'The Independent', 'news.sky.com': 'Sky News',
+  'euronews.com': 'Euronews', 'ft.com': 'Financial Times', 'economist.com': 'The Economist', 'theverge.com': 'The Verge',
+  'espn.com': 'ESPN', 'pbs.org': 'PBS', 'cbc.ca': 'CBC News', 'abc.net.au': 'ABC News (Australia)', 'scmp.com': 'South China Morning Post',
+  'japantimes.co.jp': 'The Japan Times', 'timesofindia.indiatimes.com': 'The Times of India', 'thehill.com': 'The Hill', 'vox.com': 'Vox',
+};
+function outletName(host) {
+  host = String(host || '').replace(/^www\./, '').toLowerCase();
+  for (const [domain, name] of Object.entries(OUTLETS)) if (host === domain || host.endsWith('.' + domain)) return name;
+  return '';
+}
+
+// photos inside the article (not logos, icons or ads): the biggest size of each, in page order
+function articleImages(html, base) {
+  const art = (html.match(/<article\b[\s\S]*?<\/article>/gi) || []).join(' ') || html;
+  const out = [], seen = new Set();
+  const add = (u) => {
+    if (!u) return;
+    try { u = new URL(decode(u).trim(), base).href; } catch (_) { return; }
+    if (!/^https:\/\//.test(u) || /\.(svg|gif)(\?|$)/i.test(u) || /(logo|icon|avatar|sprite|placeholder|blank|pixel|badge|headshot|byline|author|profile|1x1|spacer)/i.test(u)) return;
+    const key = u.split('?')[0].split('/').pop().replace(/\.(webp|jpe?g|png)(\.webp)?$/i, '').toLowerCase(); // same photo in another size
+    if (!key || seen.has(key)) return;
+    seen.add(key); out.push(u);
+  };
+  const biggest = (srcset) => {
+    let best = '', bw = 0;
+    for (const part of String(srcset || '').split(/,\s+(?=\S)/)) {
+      const [u, w] = part.trim().split(/\s+/);
+      const n = parseInt(w, 10) || 1;
+      if (u && n >= bw && n <= 2400) { best = u; bw = n; }
+    }
+    return best;
+  };
+  for (const m of art.matchAll(/<(figure|picture)\b[\s\S]*?<\/\1>/gi)) {
+    const block = m[0];
+    const set = (block.match(/\bsrcset\s*=\s*"([^"]+)"/i) || block.match(/\bdata-srcset\s*=\s*"([^"]+)"/i) || [])[1];
+    const one = (block.match(/<img\b[^>]*?\b(?:data-src|src)\s*=\s*"([^"]+)"/i) || [])[1];
+    add(biggest(set) || one);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 async function get(url, accept, ms = 15000) {
   const r = await fetch(url, {
     headers: { 'User-Agent': UA, Accept: accept, 'Accept-Language': 'en-US,en;q=0.9' },
@@ -74,12 +123,15 @@ async function readArticle(url) {
   if (ld.length > text.length) text = ld;
   let image = meta['og:image'] || meta['og:image:url'] || meta['og:image:secure_url'] || meta['twitter:image'] || meta['twitter:image:src'] || '';
   try { if (image) image = new URL(image, r.url || url).href; } catch (_) { image = ''; }
+  const key = (u) => u.split('?')[0].split('/').pop().replace(/\.(webp|jpe?g|png)(\.webp)?$/i, '').toLowerCase();
+  const images = [image, ...articleImages(html, r.url || url).filter(u => !image || key(u) !== key(image))].filter(Boolean).slice(0, 6);
   return {
     url: r.url || url,
     site: meta['og:site_name'] || '',
     title: meta['og:title'] || clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1]),
     description: meta['og:description'] || meta.description || '',
     image,
+    images,
     text: text.slice(0, 9000),
   };
 }
@@ -93,7 +145,7 @@ async function gatherSources(links, { max = 3, minChars = 700 } = {}) {
     try {
       const a = await readArticle(l.link);
       // use the site's own name ("NPR") when we only have a web address ("npr.org")
-      a.outlet = (l.outlet && !/^[\w-]+(\.[\w-]+)+$/.test(l.outlet) ? l.outlet : '') || a.site || l.outlet || new URL(a.url).hostname.replace(/^www\./, '');
+      a.outlet = (l.outlet && !/^[\w-]+(\.[\w-]+)+$/.test(l.outlet) ? l.outlet : '') || a.site || outletName(new URL(a.url).hostname) || l.outlet || new URL(a.url).hostname.replace(/^www\./, '');
       if (a.text.length >= minChars) { got.push(a); seen.add(l.outlet); log(`  read ${a.outlet} (${a.text.length} characters)`); }
       else log(`  ${a.outlet}: page had too little text (${a.text.length} characters)`);
     } catch (e) { log(`  could not read ${l.outlet || ''} ${l.link}: ${e.message}`); }
@@ -128,4 +180,31 @@ async function fetchImage(url) {
   return `data:${type === 'image/jpg' ? 'image/jpeg' : type};base64,${buf.toString('base64')}`;
 }
 
-module.exports = { readArticle, gatherSources, fetchImage, clean };
+// Free-to-use photos of a place, person or thing from Wikimedia Commons, for picture spots the articles can't fill.
+// They need a credit line (author + license), which goes in the caption.
+async function commonsPhotos(term, n = 2) {
+  const u = new URL('https://commons.wikimedia.org/w/api.php');
+  const q = { action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrsearch: `${term} filetype:bitmap`, gsrlimit: '10', prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280' };
+  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+  const r = await fetch(u, { headers: { 'User-Agent': 'BriefNewsBot/1.0 (https://www.instagram.com/brief_world_news/)' }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('Wikimedia Commons said ' + r.status);
+  const d = await r.json();
+  // files whose name has the search words come first (the search also matches long descriptions)
+  const want = String(term).toLowerCase().split(/\W+/).filter(w => w.length > 2);
+  const score = (pg) => want.filter(w => String(pg.title || '').toLowerCase().includes(w)).length;
+  const out = [];
+  for (const pg of Object.values((d.query && d.query.pages) || {}).sort((a, b) => score(b) - score(a) || (a.index || 0) - (b.index || 0))) {
+    const ii = (pg.imageinfo || [])[0];
+    if (!ii || !/^image\/(jpeg|png)$/.test(ii.mime || '') || ii.width < 900 || ii.height < 500) continue;
+    if (/\b(map|logo|flag|coat of arms|emblem|seal|diagram|chart|graph|icon|symbol|signature|locator|banknote|stamp)\b/i.test(pg.title || '')) continue;
+    const meta = ii.extmetadata || {};
+    const license = clean((meta.LicenseShortName || {}).value || '');
+    if (!license || /fair use|non-free/i.test(license)) continue;
+    const artist = clean((meta.Artist || {}).value || '').slice(0, 60) || 'Unknown author';
+    out.push({ url: ii.thumburl || ii.url, credit: 'Wikimedia Commons', attribution: `${artist} (${license})` });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
+module.exports = { readArticle, gatherSources, fetchImage, clean, articleImages, outletName, commonsPhotos };
