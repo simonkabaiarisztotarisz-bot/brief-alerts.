@@ -74,6 +74,28 @@ function outletName(host) {
   return '';
 }
 
+// "a.jpg 240w, b.jpg 480w" -> [{ url, w, x }], the way browsers read it: some sites (like the BBC) put no space
+// after the commas, and some image links have commas inside them
+function parseSrcset(srcset) {
+  const s = String(srcset || ''), out = [];
+  let i = 0;
+  while (i < s.length) {
+    while (i < s.length && /[\s,]/.test(s[i])) i++;
+    if (i >= s.length) break;
+    let j = i;
+    while (j < s.length && !/\s/.test(s[j])) j++;
+    let url = s.slice(i, j), desc = '';
+    if (/,$/.test(url)) { url = url.replace(/,+$/, ''); i = j; }
+    else {
+      let k = j, depth = 0;
+      while (k < s.length && !(s[k] === ',' && depth <= 0)) { if (s[k] === '(') depth++; else if (s[k] === ')') depth--; k++; }
+      desc = s.slice(j, k); i = k + 1;
+    }
+    out.push({ url, w: parseInt((desc.match(/(\d+)w\b/) || [])[1], 10) || 0, x: parseFloat((desc.match(/([\d.]+)x\b/) || [])[1]) || 0 });
+  }
+  return out;
+}
+
 // photos inside the article (not logos, icons or ads): the biggest size of each, in page order
 function articleImages(html, base) {
   const art = (html.match(/<article\b[\s\S]*?<\/article>/gi) || []).join(' ') || html;
@@ -82,16 +104,16 @@ function articleImages(html, base) {
     if (!u) return;
     try { u = new URL(decode(u).trim(), base).href; } catch (_) { return; }
     if (!/^https:\/\//.test(u) || /\.(svg|gif)(\?|$)/i.test(u) || /(logo|icon|avatar|sprite|placeholder|blank|pixel|badge|headshot|byline|author|profile|1x1|spacer)/i.test(u)) return;
+    if (/\.png(\.webp)?(\?|$)/i.test(u)) return; // PNGs in news articles are almost always charts, maps or graphics, not photos
     const key = u.split('?')[0].split('/').pop().replace(/\.(webp|jpe?g|png)(\.webp)?$/i, '').toLowerCase(); // same photo in another size
     if (!key || seen.has(key)) return;
     seen.add(key); out.push(u);
   };
   const biggest = (srcset) => {
     let best = '', bw = 0;
-    for (const part of String(srcset || '').split(/,\s+(?=\S)/)) {
-      const [u, w] = part.trim().split(/\s+/);
-      const n = parseInt(w, 10) || 1;
-      if (u && n >= bw && n <= 2400) { best = u; bw = n; }
+    for (const { url, w, x } of parseSrcset(srcset)) {
+      const n = w || (x ? x * 1000 : 1);
+      if (url && n >= bw && n <= 2400) { best = url; bw = n; }
     }
     return best;
   };
@@ -156,6 +178,16 @@ async function gatherSources(links, { max = 3, minChars = 700 } = {}) {
 // width/height of a JPEG or PNG (null for other types)
 function imageSize(buf) {
   if (buf[0] === 0x89 && buf[1] === 0x50) return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+  if (buf.length > 30 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    const kind = buf.toString('ascii', 12, 16);
+    if (kind === 'VP8X') return { w: 1 + buf.readUIntLE(24, 3), h: 1 + buf.readUIntLE(27, 3) };
+    if (kind === 'VP8 ') return { w: buf.readUInt16LE(26) & 0x3fff, h: buf.readUInt16LE(28) & 0x3fff };
+    if (kind === 'VP8L') { const b = buf.readUInt32LE(21); return { w: 1 + (b & 0x3fff), h: 1 + ((b >> 14) & 0x3fff) }; }
+  }
+  if (buf.length > 40 && buf.toString('ascii', 4, 8) === 'ftyp') { // AVIF: the size is in the 'ispe' box
+    const at = buf.indexOf('ispe');
+    if (at > 0 && at + 16 <= buf.length) return { w: buf.readUInt32BE(at + 8), h: buf.readUInt32BE(at + 12) };
+  }
   if (buf[0] === 0xff && buf[1] === 0xd8) {
     let i = 2;
     while (i < buf.length - 9) {
@@ -174,9 +206,11 @@ async function fetchImage(url) {
   const type = (r.headers.get('content-type') || '').split(';')[0].trim();
   if (!/^image\/(jpeg|jpg|png|webp|avif)$/.test(type)) throw new Error('not a photo (' + type + ')');
   const buf = Buffer.from(await r.arrayBuffer());
-  if (buf.length < 12000 || buf.length > 15e6) throw new Error('photo file size looks wrong');
+  if (buf.length > 15e6) throw new Error(`photo file is too big (${buf.length} bytes)`);
   const dim = imageSize(buf);
   if (dim && (dim.w < 500 || dim.h < 300)) throw new Error(`photo too small (${dim.w}x${dim.h})`);
+  // WebP and AVIF photos can be small files; when the size can't be read, a tiny file is usually a placeholder
+  if (buf.length < (dim ? 4000 : 12000)) throw new Error(`photo file size looks wrong (${buf.length} bytes)`);
   return `data:${type === 'image/jpg' ? 'image/jpeg' : type};base64,${buf.toString('base64')}`;
 }
 
@@ -207,4 +241,4 @@ async function commonsPhotos(term, n = 2) {
   return out;
 }
 
-module.exports = { readArticle, gatherSources, fetchImage, clean, articleImages, outletName, commonsPhotos };
+module.exports = { readArticle, gatherSources, fetchImage, clean, articleImages, parseSrcset, imageSize, outletName, commonsPhotos };
