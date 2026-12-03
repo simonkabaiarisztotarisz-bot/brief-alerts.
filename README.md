@@ -88,6 +88,8 @@ Repo → Settings → Secrets and variables → Actions → **Variables** tab �
 | `AUTO_POST` | false | true = post without waiting for ✅ (you can still ❌ within 5 minutes) |
 | `AI_LABEL` | false | true = adds Instagram's "AI info" label to posts |
 
+Any of these can be temporary: add `until` and a date, like `0 until 2026-12-03`. Starting that day (Eastern time) the bot ignores it and uses the normal value again.
+
 ## Good to know
 - **Music and Stories can't be done by the API.** Instagram doesn't let apps add songs or post Stories, so posts go up without music.
 - **Photos:** news photos belong to the outlet or photographer. A credit line isn't permission, so an outlet can ask Instagram to take a post down. If that becomes a problem, set `USE_ARTICLE_PHOTOS` to false.

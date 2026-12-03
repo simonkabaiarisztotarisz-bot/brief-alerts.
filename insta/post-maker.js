@@ -52,6 +52,12 @@ const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.t
 const argv = process.argv.slice(2);
 const ARGS = new Set(argv);
 const argVal = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] || '' : ''; };
+// Any setting can be temporary: "0 until 2026-12-03" means 0 until that date (Eastern time), then back to normal
+const todayET = new Intl.DateTimeFormat('en-CA', { timeZone: process.env.TIMEZONE || 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+for (const [k, v] of Object.entries(process.env)) {
+  const m = String(v).match(/^\s*(.*?)\s+until\s+(\d{4}-\d{2}-\d{2})\s*$/i);
+  if (m) { if (todayET < m[2]) process.env[k] = m[1]; else delete process.env[k]; }
+}
 const [H0, H1] = String(process.env.POST_HOURS || '7-22').split('-').map(Number);
 
 const CFG = {
