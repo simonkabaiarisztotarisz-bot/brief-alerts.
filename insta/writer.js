@@ -152,7 +152,7 @@ async function writePost(key, story, sources, template) {
     const review = await groqJSON(key, [
       { role: 'system', content: 'You are a careful fact-checker for a teen news account. Return JSON only.' },
       { role: 'user', content: `SOURCES:\n${srcShort}\n\nPOST (JSON):\n${JSON.stringify(copy)}\n\nCheck every statement in the post against the sources. List each statement that is wrong, not supported by the sources, misleading, unfair, or names someone the sources don't name. Ignore style. Return {"problems": ["short description", ...]} or {"problems": []} if everything checks out.` },
-    ], { maxTokens: 900, temperature: 0 });
+    ], { maxTokens: 1500, temperature: 0, effort: 'medium' });
     for (const p of (Array.isArray(review.problems) ? review.problems : []).slice(0, 8)) problems.push(str(p, 300));
   } catch (e) { log('  fact check step failed: ' + e.message); }
 

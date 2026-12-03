@@ -68,7 +68,7 @@ function photoBox(L, src, ring) {
 // ── one slide ─────────────────────────────────────────────────────
 function slideBody(t, name, L, c, ctx) {
   const out = [];
-  const credit = ctx.credit ? `Photo: ${esc(ctx.credit)}` : '';
+  const credit = ctx.credit ? `Photo via ${esc(ctx.credit)}` : '';
   const sources = `Sources: ${esc(c.sources || ctx.sources || '')}${ctx.date ? ' · ' + esc(ctx.date) : ''}`;
   switch (L.kind) {
     case 'cover': {
@@ -111,20 +111,20 @@ function slideBody(t, name, L, c, ctx) {
       const title = isB4 ? c.s4_title : c.s2_title;
       const points = (isB4 ? c.s4_points : c.s2_points) || [];
       const font = L.body_font === 'archivo' ? 'archivo' : 'anton';
-      const hl = L.kind === 'bullets_c' ? null : L.accent;
+      const hl = L.kind === 'bullets_c' ? null : '#B8901F'; // darker gold, readable on the light paper
       const shadow = L.shadow === 'dark' ? 'dark' : '';
       const head = L.kind === 'bullets_c' ? esc(plain(title)) : richTitle(title, L.accent);
       const tmax = L.kind === 'bullets_c' ? 92 : t === 'A' ? 100 : 92;
       let inner = ttl(head, tmax, 54, L.kind === 'bullets_c' ? 2 : 3, `width:${L.head_w}px;color:${L.title_color}`).replace('class="ttl arch"', `class="ttl arch ${shadow}"`);
       const pts = L.kind === 'bullets_c' ? points.slice(0, 3) : points;
-      if (!isB4 && t === 'A' && c.s2_sub) inner += `<div class="anton" style="width:${L.head_w}px;font-size:1.5em;color:${L.sub_color};margin-top:.15em;line-height:1.18">${rich(c.s2_sub, L.accent)}</div>`;
+      if (!isB4 && t === 'A' && c.s2_sub) inner += `<div class="anton" style="width:${L.head_w}px;font-size:min(1.5em, 64px);color:${L.sub_color};margin-top:.15em;line-height:1.18">${rich(c.s2_sub, L.accent)}</div>`;
       if (L.justify) {
         inner += `<div class="${font} pts" style="margin-top:.75em;color:${L.body_color};text-align:justify">${pts.map(p => `<p>• ${rich(p, hl)}</p>`).join('')}</div>`;
       } else {
         inner += `<ul class="${font}" style="margin-top:.75em;color:${L.body_color}">${pts.map(p => `<li>${rich(p, L.kind === 'bullets_c' ? L.accent : '#B8901F')}</li>`).join('')}</ul>`;
       }
       if (isB4) inner += `<div class="${font}" style="margin-top:1em;color:#111;font-size:.82em">${sources}</div>`;
-      const bmax = L.body_font === 'archivo' ? 38 : t === 'A' ? 44 : 36;
+      const bmax = L.body_font === 'archivo' ? 50 : t === 'A' ? 52 : 48; // short text grows to fill the card, long text shrinks
       out.push(`<div ${fit(bmax, 19)} style="${box(L.box)}">${inner}</div>`);
       if (L.kind === 'bullets_c' && ctx.photo2) out.push(photoBox(L.photo, ctx.photo2));
       out.push(tag(L.tag));
@@ -140,7 +140,7 @@ function slideBody(t, name, L, c, ctx) {
     }
     case 'next': {
       const items = (c.next || []).map(n => `<p><span style="color:${L.label_color}">${esc(plain(n.label))}</span>: ${rich(n.text, L.label_color)}</p>`).join('');
-      out.push(`<div ${fit(42, 20)} style="${box(L.box)}">
+      out.push(`<div ${fit(52, 20)} style="${box(L.box)}">
         ${ttl(esc(plain(c.next_title || "What's Next?")), 100, 56, 1, `color:${L.title_color}`)}
         <div class="anton pts" style="margin-top:.6em;color:${L.body_color};text-align:center">${items}</div>
         <div class="anton" style="margin-top:.8em;color:#111;font-size:.86em">${sources}</div></div>`);
@@ -149,7 +149,7 @@ function slideBody(t, name, L, c, ctx) {
     }
     case 'next_c': {
       const items = (c.unknown || []).map(u => `<li>${rich(u, L.label_color)}</li>`).join('');
-      out.push(`<div ${fit(38, 19)} style="${box(L.box)}">
+      out.push(`<div ${fit(46, 19)} style="${box(L.box)}">
         ${ttl(esc(plain(c.unknown_title || "What we don't know")), 86, 50, 1, `color:${L.title_color}`)}
         <ul class="anton" style="margin-top:.7em;color:${L.body_color}">${items}</ul>
         <div class="anton" style="margin-top:1.1em;color:#111">We'll update as more comes out.</div>
@@ -160,8 +160,8 @@ function slideBody(t, name, L, c, ctx) {
       const [a, b] = c.two || [];
       const part = (p, col) => `${ttl(esc(plain(p.title)), 60, 36, 2, `color:${col};line-height:1.05`)}
         <div class="anton pts" style="margin-top:.5em;color:${L.body_color}">${String(p.text || '').split(/\n+/).map(x => `<p>${rich(x, '#D9B441')}</p>`).join('')}</div>`;
-      out.push(`<div ${fit(40, 16)} style="${box(L.top)}">${part(a, L.top_color)}</div>`);
-      out.push(`<div ${fit(40, 16)} style="${box(L.bottom)}">${part(b, L.bottom_color)}</div>`);
+      out.push(`<div ${fit(50, 16)} style="${box(L.top)}">${part(a, L.top_color)}</div>`);
+      out.push(`<div ${fit(50, 16)} style="${box(L.bottom)}">${part(b, L.bottom_color)}</div>`);
       break;
     }
     case 'recruit': {

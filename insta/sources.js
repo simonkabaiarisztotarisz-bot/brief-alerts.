@@ -92,7 +92,8 @@ async function gatherSources(links, { max = 3, minChars = 700 } = {}) {
     if (seen.has(l.outlet)) continue;
     try {
       const a = await readArticle(l.link);
-      a.outlet = l.outlet || a.site || new URL(a.url).hostname.replace(/^www\./, '');
+      // use the site's own name ("NPR") when we only have a web address ("npr.org")
+      a.outlet = (l.outlet && !/^[\w-]+(\.[\w-]+)+$/.test(l.outlet) ? l.outlet : '') || a.site || l.outlet || new URL(a.url).hostname.replace(/^www\./, '');
       if (a.text.length >= minChars) { got.push(a); seen.add(l.outlet); log(`  read ${a.outlet} (${a.text.length} characters)`); }
       else log(`  ${a.outlet}: page had too little text (${a.text.length} characters)`);
     } catch (e) { log(`  could not read ${l.outlet || ''} ${l.link}: ${e.message}`); }

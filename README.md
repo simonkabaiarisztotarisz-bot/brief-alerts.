@@ -16,7 +16,7 @@
 
 Limits: 2 posts a day max, at least 3 hours apart, only between 7 AM and 11 PM Eastern. Previews you don't answer expire after 12 hours.
 
-The slides use the article's main photo with a "Photo: outlet" credit. If there's no usable photo, the photo spot shows the built-in yellow art instead.
+The slides use the article's main photo with a "Photo via outlet" credit (for example "Photo via NPR"). If there's no usable photo, the photo spot shows the built-in yellow art instead.
 
 ---
 
