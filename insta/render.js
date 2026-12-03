@@ -275,10 +275,43 @@ async function renderPost(template, copy, ctx, outDir) {
   return files;
 }
 
+// a small fingerprint of each photo (64-bit difference hash). The same photo saved twice under different
+// names (like BBC's copy for link previews) gets nearly the same fingerprint. '' when a photo can't be read.
+async function photoPrints(srcs) {
+  if (!srcs.length) return [];
+  const { chromium } = require('playwright-core');
+  const browser = await chromium.launch({ executablePath: chromePath(), args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    return await page.evaluate(async (list) => {
+      const out = [];
+      for (const src of list) {
+        try {
+          const img = new Image();
+          img.src = src;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = 9; c.height = 8;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0, 9, 8);
+          const d = g.getImageData(0, 0, 9, 8).data;
+          const lum = (i) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+          let bits = '';
+          for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const i = (y * 9 + x) * 4; bits += lum(i) > lum(i + 4) ? '1' : '0'; }
+          out.push(bits);
+        } catch (e) { out.push(''); }
+      }
+      return out;
+    }, srcs);
+  } finally { await browser.close(); }
+}
+// two fingerprints that differ in only a few of their 64 bits are the same photo
+const samePhoto = (a, b) => { if (!a || !b || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++; return d <= 10; };
+
 // is the slide maker installed in this run? (GitHub only installs it when there's something to draw)
 function canRender() { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } }
 
-module.exports = { renderPost, slidesFor, spotsOnSlide, dateET, canRender, PHOTO_SPOTS, TEMPLATES: Object.keys(LAYOUTS.order) };
+module.exports = { renderPost, slidesFor, spotsOnSlide, dateET, canRender, photoPrints, samePhoto, PHOTO_SPOTS, TEMPLATES: Object.keys(LAYOUTS.order) };
 
 // Try it:  node insta/render.js insta/fixtures/sample-copy.json A out/
 if (require.main === module) {

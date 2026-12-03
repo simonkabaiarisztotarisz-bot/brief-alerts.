@@ -47,7 +47,7 @@ const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
 const { publishCarousel, whoAmI, deleteMedia, findMediaByCode, deletePermission } = require('./instagram');
-const { renderPost, canRender, spotsOnSlide, PHOTO_SPOTS, TEMPLATES } = require('./render');
+const { renderPost, canRender, spotsOnSlide, photoPrints, samePhoto, PHOTO_SPOTS, TEMPLATES } = require('./render');
 
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
@@ -202,9 +202,18 @@ async function photoPool(sources, ideas, want = 7) {
   }
   return pool.slice(0, 14);
 }
+// "Oslo City Hall Nobel ceremony venue" finds nothing, "Oslo City Hall" does: the first 3 words, without words like "portrait"
+function shorterTerm(term) {
+  const w = String(term).replace(/\b(portrait|headshot|photos?|pictures?|images?|speaking|speech|close-?up|exterior|interior|venue|view|aerial|official)\b/gi, ' ').split(/\s+/).filter(Boolean);
+  return w.slice(0, 3).join(' ');
+}
 async function freeSearch(fn, name, term, n, add) {
-  try { const got = await fn(term, n); got.forEach(add); log(`  ${name} photos for "${term}": ${got.length}`); return got; }
-  catch (e) { log(`  no ${name} photos for "${term}": ${e.message}`); return []; }
+  try {
+    let got = await fn(term, n);
+    const alt = shorterTerm(term);
+    if (!got.length && alt && alt.toLowerCase() !== String(term).toLowerCase()) { got = await fn(alt, n); if (got.length) term = alt; }
+    got.forEach(add); log(`  ${name} photos for "${term}": ${got.length}`); return got;
+  } catch (e) { log(`  no ${name} photos for "${term}": ${e.message}`); return []; }
 }
 
 // "find pics of elephants at a waterhole for slide 3" -> "elephants at a waterhole" ("" when they didn't say what to look for)
@@ -253,6 +262,26 @@ async function loadPhotos(pool, count, first = []) {
   }
   return out;
 }
+// loadPhotos, but the same photo saved twice under different names (like BBC's copy for link previews) counts once
+async function loadDistinctPhotos(pool, count) {
+  let photos = await loadPhotos(pool, count);
+  if (photos.length < 2 || !canRender()) return photos;
+  const tried = new Set(photos.map(p => p.url));
+  for (let round = 0; round < 3; round++) {
+    let prints;
+    try { prints = await photoPrints(photos.map(p => p.src)); } catch (e) { log('  could not compare the photos: ' + e.message); return photos; }
+    const keep = [];
+    photos.forEach((p, i) => { if (!keep.some(k => samePhoto(prints[k], prints[i]))) keep.push(i); });
+    if (keep.length === photos.length) return photos;
+    log(`  left out ${photos.length - keep.length} photo(s) that were the same as another one`);
+    photos = keep.map(i => photos[i]);
+    const more = await loadPhotos(pool.filter(p => !tried.has(p.url)), count - photos.length);
+    more.forEach(p => tried.add(p.url));
+    if (!more.length) return photos;
+    photos = [...photos, ...more];
+  }
+  return photos;
+}
 // the same, for photos that already have a spot each (use[i] = the photo for spot i, empty = the template icon stays)
 async function loadPhotosAt(use) {
   const out = [];
@@ -283,7 +312,7 @@ async function makeDraft(I, story, template) {
   if (!story.headline) story.headline = sources[0].title;
   const { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
   const pool = await photoPool(sources, copy.photo_ideas, (PHOTO_SPOTS[template] || 1) + 2);
-  const photos = await loadPhotos(pool, PHOTO_SPOTS[template] || 1);
+  const photos = await loadDistinctPhotos(pool, PHOTO_SPOTS[template] || 1);
   const outlets = [...new Set(sources.map(s => s.outlet))];
   copy.sources = outlets.join(', ');
   const outDir = CFG.dry ? path.resolve('out', id) : fs.mkdtempSync(path.join(os.tmpdir(), 'brief-post-'));

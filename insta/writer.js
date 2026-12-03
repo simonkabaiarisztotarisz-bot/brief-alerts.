@@ -82,7 +82,7 @@ Return JSON with exactly these keys:
  "unknown": ["2-3 things still unknown or unconfirmed, max 20 words each"],
  "caption": "Instagram caption, see below",
  "hashtags": ["5 hashtags: 2 broad like #worldnews #news and 3 specific to this story"],
- "photo_ideas": ["2-3 search terms for real camera photos of the people, places, buildings or objects in this story: a person's full name or a named place, e.g. \\"Embassy of Germany in Kyiv\\", \\"Atacama geoglyphs\\", \\"The Pentagon\\". Not charts, maps, satellite views or abstract ideas."]
+ "photo_ideas": ["2-3 search terms for real camera photos of the people, places, buildings or objects in this story: just a person's full name or a place's name, with no extra words like portrait or speaking, e.g. \\"Embassy of Germany in Kyiv\\", \\"Atacama geoglyphs\\", \\"The Pentagon\\". Not charts, maps, satellite views or abstract ideas."]
 }
 stats: exactly 4 numbers about this story itself (how many, how much, how far, how long). Each label must match what the sources say about that number (same names, same mission, same place). Numbers that show this story's scale are good (like a country's total when part of it was hit), but never use numbers about a different event, mission or old record the article mentions in passing, and skip years unless the year itself is the news. If the sources don't have 4 numbers like that, return []. The post then skips the numbers slide, which is better than filler.
 two: two sides, two key people or groups, or "The good news" / "The catch". [] if it doesn't fit.
@@ -247,7 +247,7 @@ Then check the writing (only these slide keys are shown: ${Object.keys(SLIDE_FIE
 - "vague": every line with no specific fact in it (general statements like "this raises tensions" or "experts are watching"). Quote it exactly.
 - "flow": one short note if the post reads like a list of separate facts instead of one story (each slide should follow from the one before), or if numbers are given without saying what they mean. "" if it reads well.
 Return {"problems": ["short description", ...], "bad_stats": ["the value of each bad stat"], "repeats": ["..."], "vague": ["..."], "flow": ""}. Use [] for an empty list.` },
-    ], { maxTokens: 1500, temperature: 0, effort: 'medium' });
+    ], { maxTokens: 3200, temperature: 0, effort: 'medium' }); // it thinks before answering, so it needs room
     for (const p of (Array.isArray(review.problems) ? review.problems : []).slice(0, 8)) problems.push(str(p, 300));
     const quotes = (v) => (Array.isArray(v) ? v : []).map(x => str(x, 200)).filter(Boolean).slice(0, 6);
     const rep = quotes(review.repeats), vague = quotes(review.vague), flow = str(review.flow || review.order, 200);
@@ -308,7 +308,7 @@ Pictures, photos and icons are handled outside of this text: if the request is o
 async function photoSearchTerms(key, story, copy, tried = []) {
   const c = copy || {};
   const facts = [c.title, c.sub, ...(c.s2_points || []), ...(c.kicker_text || []), ...(c.two || []).map(x => x && x.text)].filter(Boolean).join('\n').replace(/\*/g, '').slice(0, 1500);
-  const out = await groqJSON(key, [{ role: 'user', content: `Story: ${story.headline}\n${facts}\n\nGive 4 short search terms (2-4 words each) for finding real photos that fit this story on Wikimedia Commons and Flickr: the people (full names), named places, buildings, animals or objects in it. Not charts, maps or abstract ideas.${tried.length ? ` Use different terms from these, which were already tried: ${tried.join('; ')}.` : ''}\nReturn JSON: {"terms": ["...", "..."]}` }],
+  const out = await groqJSON(key, [{ role: 'user', content: `Story: ${story.headline}\n${facts}\n\nGive 4 short search terms (2-4 words each) for finding real photos that fit this story on Wikimedia Commons and Flickr: the people (full names), named places, buildings, animals or objects in it. Just the name, with no extra words like portrait or speaking. Not charts, maps or abstract ideas.${tried.length ? ` Use different terms from these, which were already tried: ${tried.join('; ')}.` : ''}\nReturn JSON: {"terms": ["...", "..."]}` }],
   { maxTokens: 900, temperature: 0.3 });
   return list(out && out.terms, 4, 60);
 }

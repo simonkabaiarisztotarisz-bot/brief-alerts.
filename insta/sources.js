@@ -127,13 +127,22 @@ function articleImages(html, base) {
   return out;
 }
 
+const BOT_UA = 'BriefNewsBot/1.0 (https://www.instagram.com/brief_world_news/)';
 async function get(url, accept, ms = 15000) {
-  const r = await fetch(url, {
-    headers: { 'User-Agent': UA, Accept: accept, 'Accept-Language': 'en-US,en;q=0.9' },
-    redirect: 'follow', signal: AbortSignal.timeout(ms),
-  });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return r;
+  // Wikimedia asks bots to say who they are, and slows down ones that pretend to be a browser
+  const ua = /(^|\.)(wikimedia|wikipedia)\.org$/i.test(new URL(url).hostname) ? BOT_UA : UA;
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(url, {
+      headers: { 'User-Agent': ua, Accept: accept, 'Accept-Language': 'en-US,en;q=0.9' },
+      redirect: 'follow', signal: AbortSignal.timeout(ms),
+    });
+    if (r.status === 429 && attempt < 2) { // too many requests: wait a moment and try again
+      await new Promise(res => setTimeout(res, Math.min(10, Number(r.headers.get('retry-after')) || 3 * (attempt + 1)) * 1000));
+      continue;
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r;
+  }
 }
 
 async function readArticle(url) {
@@ -228,7 +237,7 @@ async function commonsPhotos(term, n = 2) {
   const u = new URL('https://commons.wikimedia.org/w/api.php');
   const q = { action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrsearch: `${term} filetype:bitmap`, gsrlimit: '15', prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280' };
   for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
-  const r = await fetch(u, { headers: { 'User-Agent': 'BriefNewsBot/1.0 (https://www.instagram.com/brief_world_news/)' }, signal: AbortSignal.timeout(15000) });
+  const r = await fetch(u, { headers: { 'User-Agent': BOT_UA }, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('Wikimedia Commons said ' + r.status);
   const d = await r.json();
   // the file's name has to be about the search (at least half the words), not just its long description,
@@ -263,7 +272,7 @@ async function openversePhotos(term, n = 2) {
   const u = new URL('https://api.openverse.org/v1/images/');
   const q = { q: term, license_type: 'commercial,modification', page_size: '20', mature: 'false' };
   for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
-  const r = await fetch(u, { headers: { 'User-Agent': 'BriefNewsBot/1.0 (https://www.instagram.com/brief_world_news/)', Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  const r = await fetch(u, { headers: { 'User-Agent': BOT_UA, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('Openverse said ' + r.status);
   const d = await r.json();
   const want = searchWords(term);
