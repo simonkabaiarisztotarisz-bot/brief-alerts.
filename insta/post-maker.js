@@ -800,7 +800,8 @@ async function main() {
     } else if (CFG.url) {
       const story = { id: 'm' + Date.now().toString(36), headline: '', summary: '', score: 0, links: [{ outlet: new URL(CFG.url).hostname.replace(/^www\./, ''), link: CFG.url }] };
       try {
-        const d = await makeDraft(I, story, argVal('--template') || nextTemplate(I));
+        const picked = String(argVal('--template') || process.env.TEMPLATE || '').trim().toUpperCase(); // the template box on the Run workflow form
+        const d = await makeDraft(I, story, TEMPLATES.includes(picked) ? picked : nextTemplate(I));
         // stories from a link haven't been rated yet, so ask the AI how likely it is to go viral
         try {
           const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `News story: ${d.headline}\n${d.copy.sub || ''}\n\nRate 1-10 how likely teens on Instagram and TikTok are to share, comment on or search this story (surprising moments, famous people, tech, money, school and big world events score high; routine politics and dry statistics score low). Return JSON {"viral": number}` }], { maxTokens: 400, temperature: 0 });
