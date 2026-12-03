@@ -47,7 +47,8 @@ const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
 const { publishCarousel, whoAmI, deleteMedia, findMediaByCode, deletePermission } = require('./instagram');
-const { renderPost, canRender, spotsOnSlide, photoPrints, samePhoto, PHOTO_SPOTS, TEMPLATES } = require('./render');
+const { renderPost, canRender, slidesFor, spotsOnSlide, photoPrints, samePhoto, PHOTO_SPOTS, TEMPLATES } = require('./render');
+const LAYOUTS = require('./templates/layouts.json');
 
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
@@ -229,19 +230,25 @@ function searchTermsFrom(text) {
   const m = t.match(new RegExp(`\\b${PIC}\\s+(?:online\\s+)?(?:of|showing|with|about|from|for)\\s+(.+)`, 'i'))
     || t.match(new RegExp(`\\b(?:find|search(?:\\s+for)?|look\\s+(?:up|for)|google|get)\\s+(?!(?:me\\s+)?(?:some\\s+|more\\s+|new\\s+|other\\s+|better\\s+|different\\s+|real\\s+|good\\s+)*${PIC}\\b)(.+?)\\s+${PIC}\\b`, 'i'));
   if (!m) return '';
-  const s = m[1].replace(/\s*\b(?:for|on|in|to)\s+(?:the\s+)?(?:slide\s*\d|cover|first slide|last slide)\b.*$/i, '')
+  // "for the page that says the spike" and "for slide 3" say where the photo goes, not what to search for
+  const WHERE = '(?:(?:slide|page)\\s*#?\\d|\\d(?:st|nd|rd|th)\\s+(?:slide|page)|cover|first\\s+(?:slide|page)|last\\s+(?:slide|page)|(?:page|slide|one|part|box|section)\\s+(?:that|which|where|with|about|that\'s|thats)\\b)';
+  if (new RegExp(`^(?:the\\s+)?${WHERE}`, 'i').test(m[1].trim())) return '';
+  const s = m[1].replace(new RegExp(`\\s*\\b(?:for|on|in|to)\\s+(?:the\\s+)?${WHERE}.*$`, 'i'), '')
     .replace(/\b(?:online|on the internet|on google|on the web|please|pls|plz|thanks?|instead)\b/gi, ' ').replace(/[.!?,;:]+\s*$/, '').replace(/\s+/g, ' ').trim();
-  if (!s || /^(?:the\s+)?(?:slide\s*\d|cover|first slide|last slide)\b/i.test(s) || /^(?:the|this|that)?\s*(?:story|post|article|event|news|it|them)$/i.test(s) || s.split(' ').length > 8) return '';
+  if (!s || /^(?:the|this|that)?\s*(?:story|post|article|event|news|it|them)$/i.test(s) || s.split(' ').length > 8) return '';
   return s;
 }
 
 // "find pics": searches free photo collections online (Wikimedia Commons, then Openverse for Flickr and more),
 // with the words they gave, or new search words from the AI, or the headline's names
-async function findPhotosOnline(d, copy, text, have) {
-  const asked = searchTermsFrom(text);
+async function findPhotosOnline(d, copy, text, have, focus = '') {
+  // a complaint ("the picture of the ocean is irrelevant") isn't a list of search words, unless they also say what to find
+  const asked = BAD_PIC.test(text) && !/\b(find|search|look\s*(?:up|for)|google)\b/i.test(text) ? '' : searchTermsFrom(text).replace(BAD_PIC, '').trim();
   const tried = [...new Set([...((copy && copy.photo_ideas) || []), ...(d.photoTerms || [])])];
   let terms = asked ? [asked] : [];
-  if (!terms.length && CFG.groqKey) { try { terms = await photoSearchTerms(CFG.groqKey, { headline: d.headline }, copy, tried); } catch (e) { log('  no photo search words from the AI: ' + e.message); } }
+  // no words given: the AI picks them, from the slide they pointed at if they did ("the page that says the spike")
+  const about = focus ? { title: (copy && copy.title) || '', sub: focus } : copy;
+  if (!terms.length && CFG.groqKey) { try { terms = await photoSearchTerms(CFG.groqKey, { headline: d.headline }, about, tried); } catch (e) { log('  no photo search words from the AI: ' + e.message); } }
   if (!terms.length) terms = [String(d.headline || '').replace(/[^\p{L}\s'-]/gu, ' ').split(/\s+/).filter(w => /^\p{Lu}/u.test(w)).slice(0, 3).join(' ')].filter(Boolean);
   const found = [], seen = new Set(have.map(p => p && p.url).filter(Boolean));
   for (const p of have) if (p && p.key) seen.add('k:' + p.key);
@@ -287,7 +294,7 @@ async function fillFrom(use, spots, candidates, banned) {
       const free = emptySpots(use, spots);
       if (!free.length) break;
       if (isRepeat(p, use)) { log(`  left out a photo that's the same as one already on this post (${p.credit || 'attached'})`); continue; }
-      if (wasPosted(p, banned)) { log(`  left out a photo that was already in an earlier post (${p.credit || 'attached'})`); continue; }
+      if (wasPosted(p, banned)) { log(`  left out a photo that was already used (in an earlier post, or taken out of this one) (${p.credit || 'attached'})`); continue; }
       use[free[0]] = p;
     }
   }
@@ -472,7 +479,7 @@ const EDIT_HELP = [
   '• Say what to fix in plain words, like "take out the Moon part" or "make the title shorter". The AI redoes the post, using only facts from the articles.',
   '• Change words yourself: "old words" -> "new words" (one change per line). Works on the slides and the caption.',
   '• Write the whole caption yourself: caption: your caption here (emojis are taken out: captions never have them)',
-  '• Pictures: say "find pics" and the bot searches online for free photos that fit the story (or pick the words: "find pics of Kalahari elephants"). "different photo" swaps in other photos it already found, or attach your own picture. Add "slide 2" to put it on slide 2. Every picture spot gets a photo and no photo is used twice.',
+  '• Pictures: say "find pics" and the bot searches online for free photos that fit the story (or pick the words: "find pics of Kalahari elephants"). "different photo" swaps in other photos it already found, or attach your own picture. Add "slide 2" or "page 2" (or "the page that says ...") to change just that slide. "that photo doesn\'t fit" replaces the photo the last change put in, and "same photo twice" takes out the repeat. Every picture spot gets a photo and no photo is used twice.',
   'The new version shows up here within about 5 minutes. React ✅ on the new version to post it.',
   '🗑️ Already posted and needs to come down? Reply "delete" to the "Posted on Instagram" message, or send "delete" with the post\'s Instagram link.',
 ].join('\n');
@@ -598,12 +605,49 @@ function swapInCopy(copy, a, b) {
   return hits;
 }
 
-// the picture spots a request is about: the ones on "slide N", or all of them starting with the cover
-function photoSpotsFor(template, copy, text) {
-  const m = String(text || '').match(/\bslide\s*(\d)\b/i);
-  const onSlide = m && !/\b(cover|first slide)\b/i.test(text) ? spotsOnSlide(template, copy, Number(m[1])) : [];
-  return onSlide.length ? onSlide : [0, 1, 2, 3, 4].slice(0, PHOTO_SPOTS[template] || 1);
+// the words on each slide, to find "the page that says the spike"
+const SLIDE_TEXT = {
+  cover: c => [c.title, c.sub], cover_b: c => [c.title, c.kicker, ...(c.kicker_text || [])], cover_c: c => [c.title, c.sub],
+  bullets: (c, name) => (name === 'matters' ? [c.s4_title, ...(c.s4_points || [])] : [c.s2_title, c.s2_sub, ...(c.s2_points || [])]),
+  bullets_c: c => [c.s2_title, c.s2_sub, ...(c.s2_points || [])],
+  two: c => (c.two || []).map(x => (x && typeof x === 'object' ? Object.values(x).join(' ') : x)),
+  stats: c => (c.stats || []).map(x => (x && typeof x === 'object' ? Object.values(x).join(' ') : x)),
+  next: c => [c.next_title, ...(c.next || [])], next_c: c => [c.unknown_title, ...(c.unknown || [])],
+};
+const slideTexts = (template, copy) => slidesFor(template, copy).map(name => {
+  const kind = LAYOUTS[template][name].kind;
+  return (SLIDE_TEXT[kind] ? SLIDE_TEXT[kind](copy, name) : []).filter(x => typeof x === 'string').join(' ').replace(/\*/g, '');
+});
+const FILLER = new Set(['the', 'a', 'an', 'that', 'this', 'it', 'its', 'is', 'are', 'was', 'of', 'and', 'or', 'to', 'in', 'on', 'for', 'with', 'about', 'says', 'say', 'said', 'mentions', 'page', 'slide', 'part', 'one', 'pic', 'pics', 'picture', 'pictures', 'photo', 'photos', 'image', 'images']);
+const plainWords = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 2 && !FILLER.has(w)).map(w => w.replace(/(ies|es|s)$/, ''));
+// the picture spots a reply is about: "slide 3" / "page 3", "the cover", "the last slide", "the page that says the spike",
+// or all of them. `named` says whether they pointed at one slide; `focus` is that slide's text (for picking search words)
+function picTarget(template, copy, text) {
+  const t = String(text || ''), all = [...Array(PHOTO_SPOTS[template] || 1).keys()];
+  const onSlide = slidesFor(template, copy).map((_, i) => spotsOnSlide(template, copy, i + 1));
+  const words = slideTexts(template, copy);
+  const at = (n) => (onSlide[n - 1] && onSlide[n - 1].length ? { spots: onSlide[n - 1], named: true, focus: words[n - 1] || '' } : null);
+  if (/\b(cover|first\s+(slide|page))\b/i.test(t)) return at(1) || { spots: [0], named: true, focus: words[0] || '' };
+  const num = t.match(/\b(?:slide|page)\s*#?(\d)\b/i) || t.match(/\b(\d)(?:st|nd|rd|th)\s+(?:slide|page)\b/i);
+  if (num && at(Number(num[1]))) return at(Number(num[1]));
+  if (/\blast\s+(slide|page)\b/i.test(t)) { const n = onSlide.map((sp, i) => (sp.length ? i + 1 : 0)).filter(Boolean).pop(); if (n) return at(n); }
+  const says = t.match(/\b(?:page|slide|one|part|box|section)\s+(?:that|which|where|with|about|that's|thats)\s+(.{3,80})/i);
+  if (says) {
+    const want = plainWords(says[1]);
+    let best = 0, top = 0;
+    words.forEach((w, i) => { const have = plainWords(w).join(' '); const score = want.filter(x => have.includes(x)).length; if (onSlide[i].length && score > top) { best = i + 1; top = score; } });
+    if (best) return at(best);
+  }
+  return { spots: all, named: false, focus: '' };
 }
+const spotSlide = (template, copy) => { const m = {}; slidesFor(template, copy).forEach((_, i) => spotsOnSlide(template, copy, i + 1).forEach(sp => { m[sp] = i; })); return m; };
+// small talk ("nice", "ok", emojis) isn't a change request
+const isChat = (text, atts) => !(atts && atts.length) && (!text || /^(ok(ay)?|k|nice|good|great|cool|lgtm|looks? (good|great|fine)|yes|yep|yeah|no|nope|thanks?( you)?|ty|perfect|love (it|this)|lol|haha|wow|fire)\b[\s\W]*$/iu.test(text) || /^[\p{Extended_Pictographic}\s\u200d\ufe0f]+$/u.test(text));
+const PIC_WORDS = /\b(pics?|pict?u?res?|pitcures?|photos?|phtos?|photoes|fotos?|images?|imges|imgs?|icons?|magnifying)\b/i;
+// "that photo doesn't fit", "irrelevant" (also misspelled), "wrong pic"
+const BAD_PIC = /\b(irr?ell?[ae]v[ae]nt|not\s+relevant|unrelated|wrong|random|weird|ugly|bad|does\s*n[o']?t\s+(fit|match|make\s+sense)|nothing\s+to\s+do)\b/i;
+// "the same photo twice", "don't reuse"
+const REPEAT_PIC = /\b(same|duplicates?|duplicated|twice|repeat(ed|s|ing)?|reuse[ds]?|reusing)\b/i;
 
 // returns 'done', or 'later' when the change needs the slide maker and it isn't installed in this run
 async function handleEdit(dc, I, d, m, renderOk) {
@@ -618,13 +662,15 @@ async function handleEdit(dc, I, d, m, renderOk) {
   if (!text && !atts.length) { await answer("I couldn't read that reply. Keep the @ mention on when you reply (it's on by default), or turn on Message Content Intent for the bot (see the README)."); return 'done'; }
   if (/^\W*(help|commands?|\?)\W*$/i.test(text)) { await answer(EDIT_HELP); return 'done'; }
   // "looks good", "nice 🔥" and emoji-only replies aren't change requests
-  if (!atts.length && (/^(ok(ay)?|k|nice|good|great|cool|lgtm|looks? (good|great|fine)|yes|yep|yeah|no|nope|thanks?( you)?|ty|perfect|love (it|this)|lol|haha|wow|fire)\b[\s\W]*$/iu.test(text) || /^[\p{Extended_Pictographic}\s\u200d\ufe0f]+$/u.test(text))) return 'done';
+  if (isChat(text, atts)) return 'done';
   if ((d.edits || 0) >= 15) { await answer('This draft has been changed 15 times already. Tap ❌ and make a new one.'); return 'done'; }
 
   let copy = d.copy ? JSON.parse(JSON.stringify(d.copy)) : null;
   let cap = d.captionOverride || '', outlets = [...(d.outlets || [])], what = '', removed = [], slidesChanged = false;
   const oldUse = d.photoUse || (d.photoUrl ? [{ url: d.photoUrl, credit: d.credit }] : []);
   let use = oldUse.map(p => (p ? { ...p } : null)), picWhat = '', picFail = '';
+  const changed = []; // the picture spots this change touches (so "that photo doesn't fit" next time knows which one)
+  let fixRepeats = null; // they said a photo is in the post twice
   const capMatch = text.match(/^\s*caption\s*:\s*([\s\S]+)$/i);
   const swaps = [...text.matchAll(/["“”]([^"“”\n]+)["“”]\s*(?:->|→|=>)\s*["“”]([^"“”\n]*)["“”]/g)].map(x => [x[1], x[2]]);
   if (capMatch) {
@@ -649,35 +695,46 @@ async function handleEdit(dc, I, d, m, renderOk) {
     if (!renderOk) return 'later';
     // pictures: their own attached pictures, or other photos the bot found for this story
     const spots = PHOTO_SPOTS[d.template] || 1;
-    const picAsk = atts.length > 0 || /\b(pic|pics|picture|pictures|photo|photos|image|images|img|imgs|icon|icons|magnifying)\b/i.test(text);
-    const where = photoSpotsFor(d.template, copy || {}, text);
+    const picAsk = atts.length > 0 || PIC_WORDS.test(text);
+    const target = picTarget(d.template, copy || {}, text);
+    const where = target.spots;
     if (atts.length) {
       const mine = atts.slice(0, where.length);
-      mine.forEach((a, i) => { use[where[i]] = { url: a.url, credit: '', mine: true }; });
+      mine.forEach((a, i) => { use[where[i]] = { url: a.url, credit: '', mine: true }; changed.push(where[i]); });
       picWhat = `put in your ${mine.length === 1 ? 'picture' : mine.length + ' pictures'}`;
     } else if (picAsk) {
-      const wantsSwap = /\b(different|another|other|change|swap|replace|new|better|instead)\b/i.test(text);
-      const wantsSearch = /\b(find|search|look\s*(?:up|for)|google|online|internet|web)\b/i.test(text);
+      const keep = /\b(keep|leave)\b/i.test(text);
+      const bad = !keep && BAD_PIC.test(text);
+      if (!keep && REPEAT_PIC.test(text)) fixRepeats = { sameSlide: /\b(one|same|1|a|that)\s+(slide|page)\b/i.test(text), spots: target.named ? where : null };
+      const wantsSwap = !keep && (bad || /\b(different|another|other|change|swap|replace|new|better|instead)\b/i.test(text));
+      const wantsSearch = bad || /\b(find|search|look\s*(?:up|for)|google|online|internet|web)\b/i.test(text);
+      // "that photo doesn't fit" with no slide named: the photos the last picture change put in, or else the ones from free photo sites
+      let which = where;
+      if (bad && !target.named) {
+        const last = (d.lastPicSpots || []).filter(i => i < spots && use[i]);
+        const free = where.filter(i => use[i] && use[i].attribution && !isMine(use[i]));
+        which = last.length ? last : free.length ? free : where.filter(i => i !== 0 || spots === 1);
+      }
       let unused = (d.photoPool || []).filter(p => !use.some(u => u && u.url === p.url));
-      // search online when they ask, or when the photos found with the draft have run out
+      // search online when they ask (or say a photo doesn't fit), or when the photos found with the draft have run out
       let searched = null;
       if (wantsSearch || !unused.length) {
-        searched = await findPhotosOnline(d, copy, text, [...(d.photoPool || []), ...use]);
+        searched = await findPhotosOnline(d, copy, text, [...(d.photoPool || []), ...use], target.focus);
         d.photoPool = [...(d.photoPool || []), ...searched.found].slice(-40);
         unused = wantsSearch ? searched.found : [...unused, ...searched.found];
       }
-      const named = /\bslide\s*\d|\bcover\b|\bfirst slide\b/i.test(text);
-      const empty = where.filter(i => !use[i]);
+      const empty = which.filter(i => !use[i]);
       // a search with no slide named replaces every photo but the cover's (the cover keeps the article's own photo)
-      const filled = where.filter(i => use[i] && (named || !wantsSearch || i !== 0 || spots === 1));
+      const filled = which.filter(i => use[i] && (target.named || bad || !wantsSearch || i !== 0 || spots === 1));
       const found = searched && searched.found.length ? ` (searched online for "${searched.terms.join('", "')}")` : '';
       if (empty.length && unused.length) {
-        const add = empty.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; return unused[k]; });
+        const add = empty.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; changed.push(i); return unused[k]; });
         picWhat = `added ${add.length} more photo${add.length > 1 ? 's' : ''} from ${[...new Set(add.map(p => p.credit || 'you'))].join(', ')}${found}`;
       } else if ((wantsSwap || wantsSearch) && filled.length && unused.length) {
-        const swap = filled.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; return i; });
+        const swap = filled.slice(0, unused.length).map((i, k) => { use[i] = unused[k]; changed.push(i); return i; });
         picWhat = `swapped in ${swap.length === 1 ? 'a different photo' : swap.length + ' different photos'}${found}`;
-      } else if (!unused.length) picFail = searched && searched.terms.length
+      } else if (fixRepeats) picWhat = ''; // the repeated photo comes out when the slides are redrawn
+      else if (!unused.length) picFail = searched && searched.terms.length
         ? `I searched online for "${searched.terms.join('", "')}" but found no free photos that fit. Try other words, like "find pics of" and a place or person in the story, or reply with your own picture attached.`
         : "I couldn't find any more photos for this story. Reply to the draft with a picture attached and I'll put it on the slides.";
       else picFail = spots === 1
@@ -699,7 +756,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
         }
       } catch (e) { if (!picWhat) { await answer(`⚠️ Couldn't make that change: ${e.message}. Try again, or change the words yourself with "old" -> "new".`); return 'done'; } }
     }
-    if (!picWhat && !textNote) {
+    if (!picWhat && !textNote && !fixRepeats) {
       await answer(picFail || "Nothing in the text changed, so there's no new version. I can edit the words on the slides and in the caption (using facts from the articles), and the pictures: say \"add pictures\" or attach your own.");
       return 'done';
     }
@@ -715,27 +772,51 @@ async function handleEdit(dc, I, d, m, renderOk) {
   let photos = null;
   if (slidesChanged) {
     photos = await loadPhotosAt(use);
+    const notes = [];
     const lost = use.filter(Boolean).length - photos.filter(Boolean).length;
-    if (lost) what += ` (${lost} picture${lost > 1 ? 's' : ''} couldn't be downloaded)`;
+    if (lost) notes.push(`${lost} picture${lost > 1 ? 's' : ''} couldn't be downloaded`);
     // every picture spot gets a photo, and never the same photo twice
     const spots = PHOTO_SPOTS[d.template] || 1;
     await printsFor(photos);
-    const kept = [];
-    let repeats = 0;
+    const kept = [], out = [];
     for (const i of [...photos.keys()].sort((a, b) => (isMine(photos[b]) - isMine(photos[a])) || a - b)) { // their own pictures win, then the earlier spot
       if (!photos[i]) continue;
-      if (isRepeat(photos[i], kept)) { photos[i] = null; repeats++; } else kept.push(photos[i]);
+      if (isRepeat(photos[i], kept)) { out.push(photos[i]); photos[i] = null; changed.push(i); } else kept.push(photos[i]);
     }
-    if (repeats) { log(`  took out ${repeats} repeated photo${repeats > 1 ? 's' : ''}`); what += ` (took out ${repeats === 1 ? 'a photo that was in the post twice' : repeats + ' photos that were in the post twice'})`; }
-    const emptyBefore = emptySpots(photos, spots).length;
-    if (emptyBefore) {
-      await fillFrom(photos, spots, d.photoPool || [], I.usedPhotos || []);
-      if (emptySpots(photos, spots).length) await searchUntilFull(d, copy, photos, spots, I.usedPhotos || []);
-      const filled = emptyBefore - emptySpots(photos, spots).length, left = emptySpots(photos, spots).length;
-      if (filled) what += ` (filled ${filled} empty picture spot${filled > 1 ? 's' : ''} with new photos)`;
-      if (left) what += ` (couldn't find photos for ${left} spot${left > 1 ? 's' : ''}: reply with your own picture attached to fill ${left > 1 ? 'them' : 'it'})`;
+    // they only said a photo is in the post twice, but no two are exact copies: take out one of the two that look most alike
+    if (fixRepeats && !out.length && !picWhat) {
+      const slideOf = spotSlide(d.template, copy);
+      const pairs = [];
+      for (let i = 0; i < spots; i++) for (let j = i + 1; j < spots; j++) {
+        const a = photos[i], b = photos[j];
+        if (!a || !b || !a.print || !b.print || a.print.length !== b.print.length) continue;
+        if (fixRepeats.sameSlide && slideOf[i] !== slideOf[j]) continue;
+        if (fixRepeats.spots && !fixRepeats.spots.includes(i) && !fixRepeats.spots.includes(j)) continue;
+        pairs.push([bitsApart(a.print, b.print), i, j]);
+      }
+      pairs.sort((x, y) => x[0] - y[0]);
+      if (pairs.length) {
+        const [, i, j] = pairs[0];
+        // the one on the slide they named, else the later one, but never their own picture
+        const k = fixRepeats.spots ? (fixRepeats.spots.includes(j) ? j : i) : (isMine(photos[j]) && !isMine(photos[i]) ? i : j);
+        out.push(photos[k]); photos[k] = null; changed.push(k);
+      }
+    }
+    if (out.length) { log(`  took out ${out.length} repeated photo${out.length > 1 ? 's' : ''}`); notes.push(out.length === 1 ? 'took out a photo that was in the post twice' : `took out ${out.length} photos that were in the post twice`); }
+    const before = emptySpots(photos, spots);
+    if (before.length) {
+      // photos taken out or swapped out by this change don't come back
+      const gone = [...out, ...oldUse.filter((p, i) => p && !(use[i] && use[i].url === p.url))];
+      const skip = [...(I.usedPhotos || []), ...gone];
+      await fillFrom(photos, spots, d.photoPool || [], skip);
+      if (emptySpots(photos, spots).length) await searchUntilFull(d, copy, photos, spots, skip);
+      const left = emptySpots(photos, spots), filled = before.filter(i => !left.includes(i));
+      changed.push(...filled);
+      if (filled.length) notes.push(`filled ${filled.length} empty picture spot${filled.length > 1 ? 's' : ''} with new photos`);
+      if (left.length) notes.push(`couldn't find photos for ${left.length} spot${left.length > 1 ? 's' : ''}: reply with your own picture attached to fill ${left.length > 1 ? 'them' : 'it'}`);
     }
     for (let i = 0; i < spots; i++) if (!photos[i]) photos[i] = null;
+    what = [what, ...notes].filter(Boolean).join('; ') || "checked the photos: none of them is in the post twice";
     const made = await renderPost(d.template, copy, { ...photoCtx(photos), sources: copy.sources }, dir);
     files = made.map((f, i) => { const n = path.join(dir, `brief-${d.id}-v${v}-${i + 1}.jpg`); fs.renameSync(f, n); return n; });
   } else {
@@ -764,6 +845,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
   d.msgId = msg.id;
   if (copy) d.copy = copy;
   if (photos) { d.photoUse = photos.map(keepPhoto); d.photoUrl = photos[0] ? photos[0].url : ''; d.credit = photos[0] ? photos[0].credit : ''; }
+  if (changed.length) d.lastPicSpots = [...new Set(changed)].sort((a, b) => a - b);
   if (cap) d.captionOverride = noEmoji(cap); else delete d.captionOverride;
   d.outlets = outlets;
   d.caption = caption;
@@ -780,6 +862,10 @@ async function handleMessage(dc, I, m, renderOk) {
   const toBot = d || (m.referenced_message && m.referenced_message.author && m.referenced_message.author.bot);
   if (ask && (ask.code || toBot)) return askDelete(dc, I, m, d, ask); // "delete" replies to people's messages are just chat
   if (d && isOpen(d)) return handleEdit(dc, I, d, m, renderOk);
+  if (d && !d.sample && d.status !== 'posted' && !isChat(cleanText(m.content), m.attachments)) {
+    const why = { skipped: 'it was skipped (❌)', expired: "it expired before anyone approved it", failed: "posting it failed", cancelled: 'it was cancelled', deleted: 'it was deleted' }[d.status] || 'it is closed';
+    await answerTo(dc, m, `I can't change this draft anymore because ${why}. To redo the story, run the workflow again with the article link (Actions → Run workflow → url).`);
+  }
   return 'done';
 }
 
