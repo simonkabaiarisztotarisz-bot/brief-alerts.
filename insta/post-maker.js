@@ -412,6 +412,11 @@ async function main() {
       const story = { id: 'm' + Date.now().toString(36), headline: '', summary: '', score: 0, links: [{ outlet: new URL(CFG.url).hostname.replace(/^www\./, ''), link: CFG.url }] };
       try {
         const d = await makeDraft(I, story, argVal('--template') || nextTemplate(I));
+        // stories from a link haven't been rated yet, so ask the AI how likely it is to go viral
+        try {
+          const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `News story: ${d.headline}\n${d.copy.sub || ''}\n\nRate 1-10 how likely teens on Instagram and TikTok are to share, comment on or search this story (surprising moments, famous people, tech, money, school and big world events score high; routine politics and dry statistics score low). Return JSON {"viral": number}` }], { maxTokens: 400, temperature: 0 });
+          d.viral = Math.max(0, Math.min(10, Math.round(Number(r.viral) || 0)));
+        } catch (e) { log('could not rate the story:', e.message); }
         const msgId = await sendPreview(dc, I, d, false);
         I.drafts.push({ id: d.id, msgId, template: d.template, headline: d.headline, caption: d.caption, createdAt: Date.now(), status: CFG.autoPost ? 'approved' : 'pending', approvedAt: Date.now() });
       } catch (e) {
