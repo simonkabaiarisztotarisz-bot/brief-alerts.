@@ -11,7 +11,15 @@
    - it reads the actual news articles
    - the AI writes the slides and the caption using only facts from those articles, with hook phrases ("JUST IN", "This is huge", "Here's what you need to know") and the exact words people are searching for on the slides, in the caption and in the hashtags (5, Instagram's limit). Captions never have emojis: the bot takes out any that slip in, even from a caption someone writes by hand
    - a second AI pass checks it against the articles, and every number is checked automatically (numbers that aren't in the articles get taken out)
-   - it makes the slides in the next template: **A** (swap style) → **B** (newspaper style) → **C** (D.C. style) → A …
+   - it picks the template that fits the kind of story, and writes in that template's voice:
+     - **A** (swap style) or **B** (newspaper style), taking turns: longer stories with at least 4 real numbers (they have the stats slide)
+     - **C** (D.C. style): longer, complicated stories with two sides and open questions
+     - **D** (serious headline): one photo with a calm newspaper headline, for serious news
+     - **E** (shocker): one photo with a NEWS-style tag and a huge all-caps headline, for jaw-dropping news
+     - **F** (twist): a big photo, a circle photo and an all-caps curiosity headline with a gray twist line, for ironic or surprising stories
+     - **G** (what just happened): a cover plus one photo slide per moment, for stories that unfold step by step
+     - **H** (meme): two photos per slide with subtitle-style text: a setup and a punchline in the people's exact words, for funny or blunt exchanges (only when the articles have the quotes, never for tragedies)
+     - the Discord preview says which template it picked and why. D, E and F are single photos (the caption tells the details); the rest are carousels
 3. A preview shows up in your Discord channel with ✅ and ❌ under it. Tap ✅ and it posts to Instagram within about 5–15 minutes. Tap ❌ to skip it.
 4. **Something to fix first?** Anyone in the channel can reply to the preview:
    - say what to change in plain words ("take out the Moon part", "make the title shorter") and the AI redoes the post, still using only facts from the articles
@@ -23,7 +31,7 @@
 
 Limits: 2 posts a day max, at least 3 hours apart, only between 7 AM and 11 PM Eastern. Deleted posts don't count. Previews you don't answer expire after 12 hours.
 
-The slides use real photos with a "Photo via ..." credit on each: first the articles' own photos (for example "Photo via NPR"), then free photos of the places, people and buildings in the story from Wikimedia Commons and, when that's not enough, from Openverse (Flickr and other open photo collections). Free photos are credited in the caption, as their licenses ask. Templates A and B have one photo (the cover); template C has five (the cover, slide 2, both boxes on the "two sides" slide and the circle on the last slide). Every spot gets its own photo: when the articles and the first searches don't have enough, the bot keeps searching with other words (new ones from the AI, then the names in the headline, then the hashtags) until each spot has one. The same photo is never used twice, not in one post (the bot compares the pictures themselves, so a copy under another link counts too) and not in a later post (it remembers the photos it has posted). If a spot still has no photo after all that, it shows the built-in yellow art, and the next change you ask for tries again. To change pictures, reply to the draft: "find pics" (or "find pics of ..." with your own search words), "different photo", or attach your own picture (add "slide 2" to put it on slide 2).
+The slides use real photos with a "Photo via ..." credit on each: first the articles' own photos (for example "Photo via NPR"), then free photos of the places, people and buildings in the story from Wikimedia Commons and, when that's not enough, from Openverse (Flickr and other open photo collections). Free photos are credited in the caption, as their licenses ask. Templates A, B, D and E have one photo; F has two; C has five (the cover, slide 2, both boxes on the "two sides" slide and the circle on the last slide); G has one for the cover and one per step (each step's photo is searched for that step); H has two per quote slide (photos of the people speaking). Every spot gets its own photo: when the articles and the first searches don't have enough, the bot keeps searching with other words (new ones from the AI, then the names in the headline, then the hashtags) until each spot has one. The same photo is never used twice, not in one post (the bot compares the pictures themselves, so a copy under another link counts too) and not in a later post (it remembers the photos it has posted). If a spot still has no photo after all that, it shows the built-in yellow art, and the next change you ask for tries again. To change pictures, reply to the draft: "find pics" (or "find pics of ..." with your own search words), "different photo", or attach your own picture (add "slide 2" to put it on slide 2).
 
 ---
 
@@ -73,7 +81,7 @@ Go to the **Actions** tab → **Breaking news alerts + Instagram posts** → **R
 - **mode = check**: posts a checklist in your Discord channel showing which keys work, and whether the bot can delete posts.
 - **mode = sample**: sends a sample post (the Ghana malaria story) to Discord. Tap ✅ to test approvals. A sample never gets posted.
 - **mode = trend**: the bot looks for a trending story right now (instead of waiting for its 2-hour check) and sends you a draft if one fits. This is the real thing: the bot picks the story and writes it.
-- **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick. Put A, B or C in the **template** box to choose the template (leave it blank for the next one in turn).
+- **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick. Put a letter from A to H in the **template** box to choose the template (leave it blank and the bot picks the one that fits the story).
 
 ---
 
@@ -104,7 +112,7 @@ Any of these can be temporary: add `until` and a date, like `0 until 2026-12-03`
 - **Music and Stories can't be done by the API.** Instagram doesn't let apps add songs or post Stories, so posts go up without music.
 - **Photos:** news photos belong to the outlet or photographer. A credit line isn't permission, so an outlet can ask Instagram to take a post down. If that becomes a problem, set `USE_ARTICLE_PHOTOS` to false and the bot will only use free photos from Wikimedia Commons and Openverse (those are fine to use with the credit line the bot adds).
 - **Still read the preview before you tap ✅**, especially for crime stories. The fact check catches a lot, but not everything.
-- The slide backgrounds are in `insta/templates/`. The Python code that drew them is in `tools/`, in case you want to change the art later.
+- The slide backgrounds for A, B and C are in `insta/templates/` (D-H are drawn in code, in `insta/render.js`). The Python code that drew them is in `tools/`, in case you want to change the art later.
 - See what a template looks like on your own computer: `npm install`, then `node insta/render.js insta/fixtures/sample-copy.json B out/` (needs Google Chrome installed).
 - GitHub pauses scheduled workflows in public repos after 60 days with no new commits. Posting pushes the slide pictures, which counts, but if alerts ever stop, check the Actions tab and turn the workflow back on.
 - Keys that were pasted into code or chats before (the Groq, Pexels and JSONBin keys in the old index.html, and the old Discord webhook URL) should be replaced with new ones.
