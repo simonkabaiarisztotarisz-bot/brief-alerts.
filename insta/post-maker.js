@@ -1055,7 +1055,7 @@ async function publishApproved(dc, I) {
       const done = await reply(dc, d, `✅ Posted on Instagram${res.permalink ? ': ' + res.permalink : '!'}\nAdd music from the Instagram app if you want (the API can't add songs).\nNeed it gone? Reply "delete" to this message.`);
       if (done) d.postedMsgId = done.id;
       log('POSTED:', res.permalink || res.id);
-      return; // one post per run
+      if (!now) return; // one post per run (mode "now" posts everything that's approved)
     } catch (e) {
       d.tries = (d.tries || 0) + 1; d.error = e.message;
       log('posting failed:', e.message);
