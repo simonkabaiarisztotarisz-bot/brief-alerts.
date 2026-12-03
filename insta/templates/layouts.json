@@ -223,7 +223,21 @@
    ],
    "top_color": "#2E4FD6",
    "bottom_color": "#D9B441",
-   "body_color": "#111111"
+   "body_color": "#111111",
+   "photo_top": [
+    663,
+    147,
+    336,
+    450,
+    12
+   ],
+   "photo_bottom": [
+    87,
+    771,
+    330,
+    474,
+    12
+   ]
   },
   "next": {
    "kind": "next_c",
@@ -236,7 +250,13 @@
    "title_color": "#111111",
    "label_color": "#D9B441",
    "body_color": "#111111",
-   "shadow": "none"
+   "shadow": "none",
+   "photo_circle": [
+    140,
+    692,
+    596,
+    596
+   ]
   },
   "recruit": {
    "kind": "recruit",
