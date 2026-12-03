@@ -42,7 +42,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { gatherSources, fetchImage } = require('./sources');
-const { writePost, editPost, buildCaption, groqJSON } = require('./writer');
+const { writePost, editPost, buildCaption, groqJSON, normalize } = require('./writer');
 const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
@@ -303,8 +303,8 @@ const cleanText = (s) => String(s || '').replace(/<@[!&]?\d+>/g, '').trim(); // 
 const IG_LINK = /instagram\.com\/(?:[\w.]+\/)?(?:p|reels?|tv)\/([\w-]+)/i;
 const answerTo = (dc, m, t) => dc.send(CFG.channel, { content: t.slice(0, 1900), message_reference: { message_id: m.id, fail_if_not_exists: false }, allowed_mentions: { parse: [] } })
   .catch(e => log('could not answer in Discord:', e.message));
-// the draft a message belongs to: its preview (any version) or its "Posted on Instagram" message
-const draftFor = (I, msgId) => msgId ? I.drafts.find(d => d.msgId === msgId || d.postedMsgId === msgId || (d.oldMsgIds || []).includes(msgId)) : null;
+// the draft a message belongs to: its preview (any version), its "Posted on Instagram" message, or a message in the back-and-forth about it
+const draftFor = (I, msgId) => msgId ? I.drafts.find(d => d.msgId === msgId || d.postedMsgId === msgId || (d.oldMsgIds || []).includes(msgId) || (d.threadIds || []).includes(msgId)) : null;
 
 // what people wrote in the channel since the last look, oldest first (bots left out)
 async function newMessages(dc, I) {
@@ -421,7 +421,10 @@ function swapInCopy(copy, a, b) {
 async function handleEdit(dc, I, d, m, renderOk) {
   const text = cleanText(m.content);
   const who = (m.author && (m.author.global_name || m.author.username)) || 'someone';
-  const answer = (t) => answerTo(dc, m, t);
+  // replies to this message, or to the bot's answer, still count as being about this draft
+  const thread = (id) => { if (id) d.threadIds = [...(d.threadIds || []), id].slice(-30); };
+  thread(m.id);
+  const answer = async (t) => { const r = await answerTo(dc, m, t); thread(r && r.id); return r; };
   if (CFG.approvers.length && !CFG.approvers.includes(m.author.id)) return 'done';
   if (!text) { await answer("I couldn't read that reply. Keep the @ mention on when you reply (it's on by default), or turn on Message Content Intent for the bot (see the README)."); return 'done'; }
   if (/^\W*(help|commands?|\?)\W*$/i.test(text)) { await answer(EDIT_HELP); return 'done'; }
@@ -457,7 +460,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
     try {
       const r = await editPost(CFG.groqKey, { headline: d.headline }, d.src, copy, text);
       const { sources: _s, ...before } = copy;
-      if (JSON.stringify(r.copy) === JSON.stringify(before)) { await answer(`I didn't find anything to change for that${r.note ? ` (${r.note})` : ''}. Say what you want different.`); return 'done'; }
+      if (JSON.stringify(normalize(r.copy)) === JSON.stringify(normalize(before))) { await answer("Nothing in the text changed, so there's no new version. I can only edit the words on the slides and in the caption, using facts from the articles. The pictures and icons come from the template, so I can't swap those."); return 'done'; }
       copy = { ...r.copy, sources: copy.sources };
       removed = r.removedNumbers;
       what = r.note || 'made the change';
