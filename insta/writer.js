@@ -89,10 +89,11 @@ two: two sides, two key people or groups, or "The good news" / "The catch". [] i
 next: 2-3 items, only if the sources say what happens next. unknown: only what the sources say is unclear, or obvious open questions.
 
 CAPTION (no hashtags, no links):
-Line 1: a scroll-stopping hook under 12 words with the main keyword and a buzz phrase (e.g. "JUST IN: ...", "This is huge: ...", "Wait, ... is back?!") plus 1-2 emojis.
+Line 1: a scroll-stopping hook under 12 words with the main keyword and a buzz phrase (e.g. "JUST IN: ...", "This is huge: ...", "Wait, ... is back?!").
 Blank line, then 2-3 short sentences that sum up the story in new words (not copied from the slides), using the keywords people search for.
-Blank line, then one easy question people can answer in the comments, with 👇 (opinion questions get the most comments, e.g. "Good move or bad move?").
-Blank line, then a share line like "Send this to someone who needs to see this 🔁".
+Blank line, then one easy question people can answer in the comments (opinion questions get the most comments, e.g. "Good move or bad move?").
+Blank line, then a share line like "Send this to someone who needs to see this."
+No emojis anywhere in the caption.
 HASHTAGS: exactly 5 (Instagram's limit): 1-2 for the trending keywords (no spaces, e.g. #jensenhuang), 2 specific to the topic, 1 broad like #news or #worldnews. No generic tags like #viral #fyp #explore.`;
 }
 
@@ -313,15 +314,23 @@ async function photoSearchTerms(key, story, copy, tried = []) {
   return list(out && out.terms, 4, 60);
 }
 
+// Brief's captions never have emojis: this takes them out and tidies the spaces they leave behind
+const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0E}\u{FE0F}\u{200D}\u{20E3}]/gu;
+function noEmoji(text) {
+  return String(text || '').replace(EMOJI, '')
+    .replace(/[ \t]+([.,!?;:])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function buildCaption(copy, template, outlets, photoCredits = []) {
   // *stars* mark yellow words on the slides; Instagram would show them as real stars
   const parts = [String(copy.caption || '').replace(/\*+([^*\n]+)\*+/g, '$1').replace(/\*/g, '')];
-  parts.push('Follow @brief_world_news for news that actually makes sense 🌍 Full story: link in bio');
-  if (template !== 'A') parts.push("Swipe until the end if you're interested in joining us 👀");
+  parts.push('Follow @brief_world_news for news that actually makes sense. Full story: link in bio');
+  if (template !== 'A') parts.push("Swipe until the end if you're interested in joining us.");
   if (outlets.length) parts.push(`Original reporting: ${outlets.join(', ')}`);
   if (photoCredits.length) parts.push(`Photos: ${[...new Set(photoCredits)].join('; ')}`);
   parts.push(copy.hashtags.join(' '));
-  return parts.filter(Boolean).join('\n\n').slice(0, 2100);
+  return noEmoji(parts.filter(Boolean).join('\n\n')).slice(0, 2100);
 }
 
-module.exports = { writePost, editPost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText, findRepeats, dropRepeats, SLIDE_PLAN, photoSearchTerms };
+module.exports = { writePost, editPost, buildCaption, groqJSON, numbersIn, badNumbers, normalize, dropUnsupported, allText, findRepeats, dropRepeats, SLIDE_PLAN, photoSearchTerms, noEmoji };

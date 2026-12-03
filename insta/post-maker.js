@@ -42,7 +42,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { gatherSources, fetchImage, commonsPhotos, openversePhotos } = require('./sources');
-const { writePost, editPost, buildCaption, groqJSON, normalize, photoSearchTerms } = require('./writer');
+const { writePost, editPost, buildCaption, groqJSON, normalize, photoSearchTerms, noEmoji } = require('./writer');
 const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
@@ -409,7 +409,7 @@ const EDIT_HELP = [
   '✏️ **Changing a draft before it posts.** Reply to the draft message with one of these:',
   '• Say what to fix in plain words, like "take out the Moon part" or "make the title shorter". The AI redoes the post, using only facts from the articles.',
   '• Change words yourself: "old words" -> "new words" (one change per line). Works on the slides and the caption.',
-  '• Write the whole caption yourself: caption: your caption here',
+  '• Write the whole caption yourself: caption: your caption here (emojis are taken out: captions never have them)',
   '• Pictures: say "find pics" and the bot searches online for free photos that fit the story (or pick the words: "find pics of Kalahari elephants"). "different photo" swaps in other photos it already found, or attach your own picture. Add "slide 2" to put it on slide 2.',
   'The new version shows up here within about 5 minutes. React ✅ on the new version to post it.',
   '🗑️ Already posted and needs to come down? Reply "delete" to the "Posted on Instagram" message, or send "delete" with the post\'s Instagram link.',
@@ -566,7 +566,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
   const capMatch = text.match(/^\s*caption\s*:\s*([\s\S]+)$/i);
   const swaps = [...text.matchAll(/["“”]([^"“”\n]+)["“”]\s*(?:->|→|=>)\s*["“”]([^"“”\n]*)["“”]/g)].map(x => [x[1], x[2]]);
   if (capMatch) {
-    cap = capMatch[1].trim().slice(0, 2200);
+    cap = noEmoji(capMatch[1].trim()).slice(0, 2200); // captions never have emojis
     if (!cap) { await answer('Write the caption right after "caption:".'); return 'done'; }
     what = 'new caption';
   } else if (swaps.length) {
@@ -660,7 +660,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
   } else {
     files = await downloadSlides(dc, d.msgId, dir, `brief-${d.id}-v${v}-`);
   }
-  const caption = cap || buildCaption(copy, d.template, outlets, photoCredits(photos || d.photoUse || []));
+  const caption = noEmoji(cap || buildCaption(copy, d.template, outlets, photoCredits(photos || d.photoUse || [])));
   const lines = [
     `✏️ **Updated version** (asked by ${who}): ${what}`.slice(0, 500),
     `**${d.headline}**`,
@@ -683,7 +683,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
   d.msgId = msg.id;
   if (copy) d.copy = copy;
   if (photos) { d.photoUse = photos.map(keepPhoto); d.photoUrl = photos[0] ? photos[0].url : ''; d.credit = photos[0] ? photos[0].credit : ''; }
-  if (cap) d.captionOverride = cap; else delete d.captionOverride;
+  if (cap) d.captionOverride = noEmoji(cap); else delete d.captionOverride;
   d.outlets = outlets;
   d.caption = caption;
   d.status = 'pending'; delete d.told; d.updatedAt = Date.now(); d.edits = (d.edits || 0) + 1;
@@ -770,7 +770,7 @@ async function publishApproved(dc, I) {
       const files = await downloadSlides(dc, d.msgId, fs.mkdtempSync(path.join(os.tmpdir(), 'brief-pub-')), '');
       const urls = hostImages(files, d.id);
       await waitPublic(urls[0]);
-      const res = await publishCarousel({ token: CFG.igToken, userId: CFG.igUser, imageUrls: urls, caption: d.caption, aiLabel: CFG.aiLabel });
+      const res = await publishCarousel({ token: CFG.igToken, userId: CFG.igUser, imageUrls: urls, caption: noEmoji(d.caption), aiLabel: CFG.aiLabel });
       d.status = 'posted'; d.postedAt = Date.now(); d.permalink = res.permalink;
       I.posted.push({ id: d.id, template: d.template, at: Date.now(), permalink: res.permalink, mediaId: res.id });
       const done = await reply(dc, d, `✅ Posted on Instagram${res.permalink ? ': ' + res.permalink : '!'}\nAdd music from the Instagram app if you want (the API can't add songs).\nNeed it gone? Reply "delete" to this message.`);
