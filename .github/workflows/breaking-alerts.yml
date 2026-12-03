@@ -13,6 +13,10 @@ on:
         description: 'Optional: an article link to turn into an Instagram draft right now'
         required: false
         default: ''
+      template:
+        description: 'Optional, with a link: A, B or C to pick the template (blank = the next one in turn)'
+        required: false
+        default: ''
 
 permissions:
   contents: write   # lets the bot put the slide pictures on the ig-media branch so Instagram can download them
@@ -75,6 +79,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MODE: ${{ inputs.mode }}
           MANUAL_URL: ${{ inputs.url }}
+          TEMPLATE: ${{ inputs.template }}
           DISCORD_APPROVER_IDS: ${{ vars.DISCORD_APPROVER_IDS }}
           MAX_POSTS_PER_DAY: ${{ vars.MAX_POSTS_PER_DAY }}
           MIN_HOURS_BETWEEN_POSTS: ${{ vars.MIN_HOURS_BETWEEN_POSTS }}
@@ -82,6 +87,7 @@ jobs:
           MAX_DRAFTS_PER_DAY: ${{ vars.MAX_DRAFTS_PER_DAY }}
           DRAFT_EXPIRE_HOURS: ${{ vars.DRAFT_EXPIRE_HOURS }}
           USE_ARTICLE_PHOTOS: ${{ vars.USE_ARTICLE_PHOTOS }}
+          USE_FREE_PHOTOS: ${{ vars.USE_FREE_PHOTOS }}
           AUTO_POST: ${{ vars.AUTO_POST }}
           AI_LABEL: ${{ vars.AI_LABEL }}
           VIRAL_MIN_SCORE: ${{ vars.VIRAL_MIN_SCORE }}
