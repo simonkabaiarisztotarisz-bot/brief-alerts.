@@ -23,9 +23,9 @@
 //  Optional:
 //    IG_USER_ID             found automatically if left empty
 //    DISCORD_APPROVER_IDS   only these Discord user IDs can approve (comma list)
-//    MAX_POSTS_PER_DAY (2) MIN_HOURS_BETWEEN_POSTS (3) POST_HOURS (7-22)
+//    MAX_POSTS_PER_DAY (10) MIN_HOURS_BETWEEN_POSTS (1) POST_HOURS (7-22)
 //    POST_MIN_SCORE (7) VIRAL_MIN_SCORE (7) TREND_MIN_TRAFFIC (200) TREND_CHECK_HOURS (2)
-//    USE_TRENDS (true) MAX_DRAFTS_PER_DAY (4)
+//    USE_TRENDS (true) MAX_DRAFTS_PER_DAY (15)
 //    DRAFT_EXPIRE_HOURS (12) USE_ARTICLE_PHOTOS (true) USE_FREE_PHOTOS (true) AUTO_POST (false) AI_LABEL (false)
 //
 //  Run:
@@ -33,6 +33,7 @@
 //    node insta/post-maker.js --check         tests your keys and says what's missing
 //    node insta/post-maker.js --sample        sends a sample post to Discord (never posts)
 //    MODE=trend node insta/post-maker.js      looks for a trending story right now (skips the 2-hour wait)
+//    MODE=now node insta/post-maker.js        posts the drafts you approved right away (no wait between posts)
 //    node insta/post-maker.js --url <link>    makes a draft from any article
 //    node insta/post-maker.js --url <link> --dry   same, but only saves the slides to ./out
 // ══════════════════════════════════════════════════════════════════════
@@ -70,9 +71,9 @@ const CFG = {
   approvers: (process.env.DISCORD_APPROVER_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
   igToken: process.env.IG_ACCESS_TOKEN || '',
   igUser: process.env.IG_USER_ID || '',
-  maxPerDay: num(process.env.MAX_POSTS_PER_DAY, 2),
-  gapHours: num(process.env.MIN_HOURS_BETWEEN_POSTS, 3),
-  maxDraftsPerDay: num(process.env.MAX_DRAFTS_PER_DAY, 4),
+  maxPerDay: num(process.env.MAX_POSTS_PER_DAY, 10),
+  gapHours: num(process.env.MIN_HOURS_BETWEEN_POSTS, 1),
+  maxDraftsPerDay: num(process.env.MAX_DRAFTS_PER_DAY, 15),
   expireHours: num(process.env.DRAFT_EXPIRE_HOURS, 12),
   storyMaxAgeHours: num(process.env.STORY_MAX_AGE_HOURS, 6),
   viralMin: num(process.env.VIRAL_MIN_SCORE, 7),
@@ -1032,14 +1033,15 @@ async function waitPublic(url) {
 
 async function publishApproved(dc, I) {
   const ready = I.drafts.filter(d => d.status === 'approved').sort((a, b) => a.approvedAt - b.approvedAt);
+  const now = CFG.mode === 'now'; // Run workflow with mode "now": post what's approved right away, at any hour (the daily limit still counts)
   for (const d of ready) {
     if (Date.now() - d.createdAt > 24 * HOUR) { d.status = 'expired'; await reply(dc, d, "⌛ This one is over a day old now, so I didn't post it."); continue; }
     const today = postsToday(I);
     const nextOk = lastPostAt(I) + CFG.gapHours * HOUR;
     let wait = '';
     if (today >= CFG.maxPerDay) wait = `there are already ${today} posts today, so it will go out tomorrow after ${H0} AM (tap ❌ to drop it)`;
-    else if (Date.now() < nextOk) wait = `it will post around ${timeET(nextOk)} to keep posts ${CFG.gapHours} hours apart`;
-    else if (hourNow() < H0 || hourNow() > H1) wait = `it will post after ${H0} AM`;
+    else if (!now && Date.now() < nextOk) wait = `it will post around ${timeET(nextOk)} to keep posts ${CFG.gapHours} hour${CFG.gapHours === 1 ? '' : 's'} apart`;
+    else if (!now && (hourNow() < H0 || hourNow() > H1)) wait = `it will post after ${H0} AM`;
     if (wait) { if (d.told !== wait.slice(0, 20)) { d.told = wait.slice(0, 20); await reply(dc, d, `👍 Approved. ${wait[0].toUpperCase() + wait.slice(1)}.`); } continue; }
     try {
       log('posting to Instagram:', d.headline);
