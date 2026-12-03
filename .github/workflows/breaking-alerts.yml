@@ -14,7 +14,7 @@ on:
         required: false
         default: ''
       template:
-        description: 'Optional, with a link: A, B or C to pick the template (blank = the next one in turn)'
+        description: 'Optional, with a link: a letter A-H to pick the template (blank = the bot picks the one that fits the story)'
         required: false
         default: ''
 
