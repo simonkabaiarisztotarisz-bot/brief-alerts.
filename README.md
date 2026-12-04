@@ -82,7 +82,7 @@ Go to the **Actions** tab → **Breaking news alerts + Instagram posts** → **R
 - **mode = sample**: sends a sample post (the Ghana malaria story) to Discord. Tap ✅ to test approvals. A sample never gets posted.
 - **mode = now**: posts the drafts you already approved right away, all of them, without waiting between posts and at any hour. The daily limit still counts.
 - **mode = trend**: the bot looks for a trending story right now (instead of waiting for its 2-hour check) and sends you a draft if one fits. This is the real thing: the bot picks the story and writes it.
-- **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick. Put a letter from A to H in the **template** box to choose the template (leave it blank and the bot picks the one that fits the story). Put a number in the **slides** box to cap how many slides it gets.
+- **url = any article link**: makes a real draft from that article right away. Good for posting a story the bot didn't pick. Put a letter from A to H in the **template** box to choose the template (leave it blank and the bot picks the one that fits the story). Put a number in the **slides** box to cap how many slides it gets, and use the **note** box to tell it what to focus on (like which quote to use). To write a post yourself, put its text as JSON in the **copy** box (the template's fields, plus "photos": Wikimedia Commons file names in order); the AI won't change it.
 
 ---
 
