@@ -246,7 +246,7 @@ function checkQuotes(c, sourceText) {
 // does the post have what its template needs?
 function complete(c, template) {
   if (template === 'G') return !!c.title && (c.steps || []).length >= 3;
-  if (template === 'H') return (c.exchanges || []).length >= 2;
+  if (template === 'H') return (c.exchanges || []).length >= (Number(c.max_slides) >= 1 ? 1 : 2); // with a slide limit, one good exchange is enough
   if (LONG_TITLE.has(template)) return !!c.title;
   return !!c.title;
 }
@@ -343,7 +343,8 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
     ], { maxTokens: 3200, temperature: 0, effort: 'medium' }); // it thinks before answering, so it needs room
     for (const p of (Array.isArray(review.problems) ? review.problems : []).slice(0, 8)) problems.push(str(p, 300));
     const quotes = (v) => (Array.isArray(v) ? v : []).map(x => str(x, 200)).filter(Boolean).slice(0, 6);
-    const rep = quotes(review.repeats), vague = quotes(review.vague), flow = str(review.flow || review.order, 200);
+    const meme = template === 'H'; // in a meme the quotes are the post: rewriting them for style breaks the word-for-word quotes
+    const rep = meme ? [] : quotes(review.repeats), vague = meme ? [] : quotes(review.vague), flow = meme ? '' : str(review.flow || review.order, 200);
     if (rep.length) style.push(`These lines repeat something already said on the slides: ${rep.map(x => `"${x}"`).join('; ')}. Replace each with a NEW specific fact from the sources that isn't anywhere else in the post, or remove it.`);
     if (vague.length) style.push(`These lines are too general: ${vague.map(x => `"${x}"`).join('; ')}. Replace each with a specific fact from the sources (who, what, where, when, how many, why), or remove it.`);
     if (flow) style.push(`Flow: ${flow}. Make the slides tell one story: each slide answers what the reader would ask after the one before (what happened, how, why, so what, what now), and each number says what it means, using the sources.`);
@@ -356,7 +357,7 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
     }
   } catch (e) { log('  fact check step failed: ' + e.message); }
 
-  for (const p of findRepeats(copy, template).slice(0, 5)) style.push(`These two lines say the same thing: "${str(p.a.text, 160)}" / "${str(p.b.text, 160)}". Keep the first and replace the second with a different fact from the sources.`);
+  if (template !== 'H') for (const p of findRepeats(copy, template).slice(0, 5)) style.push(`These two lines say the same thing: "${str(p.a.text, 160)}" / "${str(p.b.text, 160)}". Keep the first and replace the second with a different fact from the sources.`);
   const ideas = copy.photo_ideas;
   if (problems.length || style.length) {
     log(`  fixing ${problems.length} fact problem(s) and ${style.length} writing problem(s): ${[...problems, ...style].join(' | ').slice(0, 300)}`);
@@ -367,7 +368,7 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
     } catch (e) { log('  could not fix: ' + e.message); }
   }
   if (!copy.photo_ideas.length) copy.photo_ideas = ideas;
-  const dropped = dropRepeats(copy, template);
+  const dropped = template === 'H' ? [] : dropRepeats(copy, template);
   if (dropped.length) { problems.push(`Took out ${dropped.length} line(s) that repeated an earlier slide`); log('  took out repeats: ' + dropped.join(' | ')); }
   if (noStats) { copy.stats = []; problems.unshift(noStats); log('  ' + noStats); } // the fix step must not bring them back
   const stillBad = badNumbers(allText(copy), ok);
