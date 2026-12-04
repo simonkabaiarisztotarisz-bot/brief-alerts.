@@ -75,6 +75,7 @@ const CFG = {
   gapHours: num(process.env.MIN_HOURS_BETWEEN_POSTS, 1),
   maxDraftsPerDay: num(process.env.MAX_DRAFTS_PER_DAY, 15),
   maxSlides: Math.max(0, Math.floor(num(process.env.MAX_SLIDES, 0))), // the slides box on the Run workflow form (0 = no limit)
+  note: String(process.env.NOTE || '').trim().slice(0, 600), // the note box: what the post should focus on
   expireHours: num(process.env.DRAFT_EXPIRE_HOURS, 12),
   storyMaxAgeHours: num(process.env.STORY_MAX_AGE_HOURS, 6),
   viralMin: num(process.env.VIRAL_MIN_SCORE, 7),
@@ -345,7 +346,10 @@ async function printsFor(photos) {
   catch (e) { log('  could not compare the photos: ' + e.message); }
 }
 // the same link, or the same picture under another name (like BBC's copy for link previews)
-const isRepeat = (p, others) => others.some(q => q && q !== p && ((q.url && q.url === p.url) || (q.print && p.print && samePhoto(q.print, p.print))));
+// Wikimedia often has a photo twice: "Jensen Huang 20231109 (HD).jpg" and its "(cropped)" copy, which look the same on a slide
+const cropless = (k) => String(k || '').replace(/\b(cropped|crop|edited|retouched)\b/g, ' ').replace(/\s+/g, ' ').trim();
+const cropCopy = (p, q) => p.credit === 'Wikimedia Commons' && q.credit === 'Wikimedia Commons' && !!p.key && !!q.key && p.key !== q.key && cropless(p.key) === cropless(q.key);
+const isRepeat = (p, others) => others.some(q => q && q !== p && ((q.url && q.url === p.url) || (q.print && p.print && samePhoto(q.print, p.print)) || cropCopy(p, q)));
 // in an earlier post: the same link, or a near-exact copy of the picture (stricter, since there are hundreds to compare with)
 const bitsApart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
 const wasPosted = (p, posted) => posted.some(q => q && ((q.url && q.url === p.url) || (q.print && p.print && q.print.length === p.print.length && bitsApart(q.print, p.print) <= 4)));
@@ -391,7 +395,7 @@ const hashtagTerms = (copy) => ((copy && copy.hashtags) || []).map(h => String(h
 // what each picture spot should show, when the template says (G: each step's photo words; H: the person on that half)
 function spotTerms(template, copy) {
   if (template === 'G') return ['', ...(copy.steps || []).map(s => s.photo)];
-  if (template === 'H') return (copy.exchanges || []).flatMap(x => [personName(x.q_by), personName(x.a_by)]);
+  if (template === 'H') return (copy.exchanges || []).flatMap(x => [x.q_by ? personName(x.q_by) : x.q_photo || '', personName(x.a_by)]);
   return [];
 }
 // the name at the end of "NPR host Leila Fadel" or "Senator-elect Abdul El-Sayed" ('' for "the mayor")
@@ -1173,7 +1177,7 @@ async function main() {
       const story = { id: 'm' + Date.now().toString(36), headline: '', summary: '', score: 0, links: [{ outlet: new URL(CFG.url).hostname.replace(/^www\./, ''), link: CFG.url }] };
       try {
         const picked = String(argVal('--template') || process.env.TEMPLATE || '').trim().toUpperCase(); // the template box on the Run workflow form
-        const d = await makeDraft(I, story, TEMPLATES.includes(picked) ? picked : null, { maxSlides: CFG.maxSlides }); // blank: the bot picks the template that fits
+        const d = await makeDraft(I, story, TEMPLATES.includes(picked) ? picked : null, { maxSlides: CFG.maxSlides, note: CFG.note }); // blank: the bot picks the template that fits
         // stories from a link haven't been rated yet, so ask the AI how likely it is to go viral
         try {
           const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `News story: ${d.headline}\n${d.copy.sub || ''}\n\nRate 1-10 how likely teens on Instagram and TikTok are to share, comment on or search this story (surprising moments, famous people, tech, money, school and big world events score high; routine politics and dry statistics score low). Return JSON {"viral": number}` }], { maxTokens: 400, temperature: 0 });

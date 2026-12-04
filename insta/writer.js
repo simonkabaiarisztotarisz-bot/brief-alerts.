@@ -64,7 +64,7 @@ const NEW_KEYS = {
   G: ` "title": "cover headline, 4-9 words, max 60 characters, with *asterisks* around 1-2 key words, e.g. \\"How one street went *car-free* in 2 years\\"",
  "sub": "2-5 words under it, e.g. \\"Here's what happened\\"",
  "steps": [{"text": "one sentence, max 22 words, one moment or fact of the story, with *asterisks* around 1-3 key words", "photo": "search term for a real photo that shows this step: a person's full name, a place, a building or an object, no extra words"}],`,
-  H: ` "exchanges": [{"q_by": "who asked or said the setup, with their role, e.g. \\"NPR host Leila Fadel\\". Empty if it isn't a quote", "q": "the setup: a question or claim, word for word from the sources if it is quoted there; otherwise a short neutral lead-in that isn't a quote, e.g. \\"Asked if that was fair:\\" (max 25 words)", "a_by": "who answered, with their role, e.g. \\"Senator-elect Abdul El-Sayed\\"", "a": "the punchline: their answer, copied word for word from a direct quote in the sources, as short as the quote allows (max 40 words). Never reword a quote."}],`,
+  H: ` "exchanges": [{"q_by": "who asked or said the setup, with their role, e.g. \\"NPR host Leila Fadel\\". Empty if it isn't a quote", "q": "the setup: a question or claim, word for word from the sources if it is quoted there; otherwise a short neutral lead-in that isn't a quote, e.g. \\"Asked if that was fair:\\" (max 25 words)", "q_photo": "only when q_by is empty: what the top photo should show instead (a place or thing, e.g. \\"United States Capitol\\"), else empty", "a_by": "who answered, with their role, e.g. \\"Senator-elect Abdul El-Sayed\\"", "a": "the punchline: their answer, copied word for word from a direct quote in the sources, as short as the quote allows (max 40 words). Never reword a quote."}],`,
 };
 function newPrompt(template, head) {
   const single = LONG_TITLE.has(template);
@@ -197,7 +197,7 @@ function normalize(c, template) {
     next: (Array.isArray(c.next) ? c.next : []).map(s => ({ label: str(s && s.label, 30), text: str(s && s.text, 200) })).filter(s => s.label && s.text).slice(0, 3),
     unknown: list(c.unknown, 3, 180),
     steps: (Array.isArray(c.steps) ? c.steps : []).map(x => ({ text: str(x && typeof x === 'object' ? x.text : x, 200), photo: str(x && x.photo, 60) })).filter(x => x.text).slice(0, 6),
-    exchanges: (Array.isArray(c.exchanges) ? c.exchanges : []).map(x => ({ q_by: str(x && x.q_by, 60), q: str(x && x.q, 220), a_by: str(x && x.a_by, 60), a: str(x && x.a, 360) })).filter(x => x.q && x.a && x.a_by).slice(0, 4),
+    exchanges: (Array.isArray(c.exchanges) ? c.exchanges : []).map(x => ({ q_by: str(x && x.q_by, 60), q: str(x && x.q, 220), q_photo: str(x && x.q_photo, 60), a_by: str(x && x.a_by, 60), a: str(x && x.a, 360) })).filter(x => x.q && x.a && x.a_by).slice(0, 4),
     caption: String(c.caption || '').trim().slice(0, 1600),
     hashtags: list(c.hashtags, 6, 40).map(h => '#' + h.replace(/^#+/, '').replace(/[^a-z0-9_]/gi, '').toLowerCase()).filter(h => h.length > 2).slice(0, 5),
     photo_ideas: list(c.photo_ideas, 3, 60),
@@ -320,8 +320,9 @@ async function writePost(key, story, sources, template, opts = {}) {
   const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', dateStyle: 'long' });
   const ok = numbersIn(sources.map(s => s.title + '\n' + s.text).join('\n') + '\n' + story.headline + '\n' + (story.summary || ''));
   const max = Math.floor(Number(opts.maxSlides) || 0); // the slides box on the Run workflow form
+  const note = str(opts.note, 600); // the note box on the Run workflow form: what the post should be about or which quote to use
   const short = max > 0 ? `\nKEEP IT SHORT: this post can have at most ${max} slide${max === 1 ? '' : 's'}.${template === 'H' ? ` Write at most ${max} exchange${max === 1 ? '' : 's'}: only the funniest.` : template === 'G' ? ` Write at most ${Math.max(1, max - 1)} step${max <= 2 ? '' : 's'}.` : ''}` : '';
-  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: writePrompt(story, sources, template, today) + short }];
+  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: writePrompt(story, sources, template, today) + short + (note ? `\nEDITOR'S NOTE (do this, using only facts and quotes from the sources): ${note}` : '') }];
   let copy = normalize(await groqJSON(key, messages, { maxTokens: 3600, temperature: 0.4 }), template);
 
   // 1) numbers that aren't in the articles  2) a second AI read-through against the sources (facts, repeats, vague lines, order)
