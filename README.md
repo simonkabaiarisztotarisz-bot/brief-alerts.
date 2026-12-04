@@ -101,7 +101,7 @@ Repo → Settings → Secrets and variables → Actions → **Variables** tab �
 | `MIN_HOURS_BETWEEN_POSTS` | 1 | hours between posts |
 | `POST_HOURS` | 7-22 | hours (Eastern) when posting is allowed |
 | `MAX_DRAFTS_PER_DAY` | 15 | most previews it sends you in a day |
-| `DRAFT_EXPIRE_HOURS` | 12 | how long a preview waits for your ✅ |
+| `DRAFT_EXPIRE_HOURS` | 3 | how long a preview waits for your ✅ or ❌ before the bot deletes it |
 | `DISCORD_APPROVER_IDS` | anyone | your Discord user ID (comma list for more people) so only you can approve |
 | `USE_ARTICLE_PHOTOS` | true | false = don't use the news articles' photos |
 | `USE_FREE_PHOTOS` | true | false = don't add free photos (Wikimedia Commons, Openverse) of the places and people in the story when a draft is made. "find pics" still works |
