@@ -26,7 +26,7 @@
 //    MAX_POSTS_PER_DAY (10) MIN_HOURS_BETWEEN_POSTS (1) POST_HOURS (7-22)
 //    POST_MIN_SCORE (7) VIRAL_MIN_SCORE (7) TREND_MIN_TRAFFIC (200) TREND_CHECK_HOURS (2)
 //    USE_TRENDS (true) MAX_DRAFTS_PER_DAY (15)
-//    DRAFT_EXPIRE_HOURS (12) USE_ARTICLE_PHOTOS (true) USE_FREE_PHOTOS (true) AUTO_POST (false) AI_LABEL (false)
+//    DRAFT_EXPIRE_HOURS (3) USE_ARTICLE_PHOTOS (true) USE_FREE_PHOTOS (true) AUTO_POST (false) AI_LABEL (false)
 //
 //  Run:
 //    node insta/post-maker.js                 normal run (after the alerts check)
@@ -77,7 +77,7 @@ const CFG = {
   maxSlides: Math.max(0, Math.floor(num(process.env.MAX_SLIDES, 0))), // the slides box on the Run workflow form (0 = no limit)
   note: String(process.env.NOTE || '').trim().slice(0, 600), // the note box: what the post should focus on
   copyJson: String(process.env.COPY || '').trim(), // the copy box: a post written by hand, as JSON (the AI doesn't change it)
-  expireHours: num(process.env.DRAFT_EXPIRE_HOURS, 12),
+  expireHours: num(process.env.DRAFT_EXPIRE_HOURS, 3), // a preview nobody reacts to is deleted after this long
   storyMaxAgeHours: num(process.env.STORY_MAX_AGE_HOURS, 6),
   viralMin: num(process.env.VIRAL_MIN_SCORE, 7),
   trendMinTraffic: num(process.env.TREND_MIN_TRAFFIC, 200), // Google's feed shows early counts like 200+, 500+, 1000+
@@ -589,7 +589,9 @@ async function checkReactions(dc, I, botId) {
     }
     if (d.status === 'pending' && Date.now() - (d.updatedAt || d.createdAt) > CFG.expireHours * HOUR) {
       d.status = 'expired';
-      await reply(dc, d, `⌛ Nobody approved this within ${CFG.expireHours} hours, so it won't be posted.`);
+      // nobody reacted in time: take the preview out of Discord, so it stops holding one of the 2 waiting spots
+      try { await dc.remove(CFG.channel, d.msgId); log(`deleted a draft nobody reacted to within ${CFG.expireHours} hours: ${d.headline}`); }
+      catch (e) { await reply(dc, d, `⌛ Nobody approved this within ${CFG.expireHours} hours, so it won't be posted.`); }
     }
   }
 }

@@ -37,6 +37,7 @@ function discord(token) {
     // up to 100 messages that came after `after` (used to find replies to the drafts)
     messages: (ch, after) => call('GET', `/channels/${ch}/messages?limit=100${after ? '&after=' + after : ''}`),
     edit: (ch, msg, payload) => call('PATCH', `/channels/${ch}/messages/${msg}`, payload),
+    remove: (ch, msg) => call('DELETE', `/channels/${ch}/messages/${msg}`),
     unreact: (ch, msg, emoji) => call('DELETE', `/channels/${ch}/messages/${msg}/reactions/${enc(emoji)}/@me`),
     reply: (ch, msg, content) => call('POST', `/channels/${ch}/messages`, {
       content: content.slice(0, 1900), message_reference: { message_id: msg, fail_if_not_exists: false }, allowed_mentions: { parse: [] },
