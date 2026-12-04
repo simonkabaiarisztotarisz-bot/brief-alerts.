@@ -1062,8 +1062,10 @@ async function waitPublic(url) {
 }
 
 async function publishApproved(dc, I) {
-  const ready = I.drafts.filter(d => d.status === 'approved').sort((a, b) => a.approvedAt - b.approvedAt);
-  const now = CFG.mode === 'now'; // Run workflow with mode "now": post what's approved right away, at any hour (the daily limit still counts)
+  let ready = I.drafts.filter(d => d.status === 'approved').sort((a, b) => a.approvedAt - b.approvedAt);
+  // Run workflow with mode "now": post what's approved right away, at any hour (the daily limit still counts); "latest": only the one approved last
+  const now = CFG.mode === 'now' || CFG.mode === 'latest';
+  if (CFG.mode === 'latest') ready = ready.slice(-1);
   for (const d of ready) {
     if (Date.now() - d.createdAt > 24 * HOUR) { d.status = 'expired'; await reply(dc, d, "⌛ This one is over a day old now, so I didn't post it."); continue; }
     const today = postsToday(I);
