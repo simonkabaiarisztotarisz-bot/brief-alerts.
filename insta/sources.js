@@ -231,6 +231,9 @@ const SKIP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'near',
 const photoKey = (title) => plain(title).replace(/^file:/, '').replace(/\.[a-z0-9]+$/, '').replace(/[^\p{L}]+/gu, ' ').trim();
 // the words a photo's name (or tags) must have: "flooding" also finds "flood"
 const searchWords = (term) => [...new Set(plain(term).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !SKIP_WORDS.has(w)).map(w => (w.length > 5 ? w.replace(/(ing|ed|es|s)$/, '') : w)))];
+// photos of a dramatic event (a riot, an attack, a protest) only when the search is about one: "United States Capitol" shouldn't bring back January 6
+const EVENT = /\b(riots?|rioters?|attacks?|storming|insurrection|protests?|protesters?|clash(es)?|shootings?|bomb(ing)?s?|explosions?|massacres?|violence|mobs?|war|warfare|wounded|dead|corpses?|funerals?)\b/i;
+const offTopicEvent = (title, term) => EVENT.test(title || '') && !EVENT.test(term || '');
 // maps, charts, satellite images and other pictures that aren't photos of the story
 const NOT_PHOTO = /\b(maps?|logo|flag|coat of arms|emblem|seal|diagram|chart|graph|icon|symbol|signature|locator|banknote|stamp|satellite|landsat|modis|sentinel|iss-?\d+|anomal(y|ies)|temperatures?|precipitation|rainfall|forecast|projection|simulation|render(ing)?|infographic|poster|screenshot|plot)\b/i;
 async function commonsPhotos(term, n = 2) {
@@ -251,7 +254,7 @@ async function commonsPhotos(term, n = 2) {
     const ii = (pg.imageinfo || [])[0];
     // real photos are JPEGs; PNGs on Commons are mostly maps, charts and computer images
     if (!ii || ii.mime !== 'image/jpeg' || ii.width < 900 || ii.height < 500) continue;
-    if (NOT_PHOTO.test(pg.title || '')) continue;
+    if (NOT_PHOTO.test(pg.title || '') || offTopicEvent(pg.title, term)) continue;
     const key = photoKey(pg.title);
     if (keys.has(key)) continue;
     const meta = ii.extmetadata || {};
@@ -301,7 +304,7 @@ async function openversePhotos(term, n = 2) {
     const words = plain([it.title, ...(it.tags || []).map(t => t && t.name)].join(' '));
     if (!it.url || want.filter(w => words.includes(w)).length < need) continue;
     if ((it.filetype && !/^jpe?g$/i.test(it.filetype)) || (it.width && it.width < 900) || (it.height && it.height < 500)) continue;
-    if (NOT_PHOTO.test(it.title || '')) continue;
+    if (NOT_PHOTO.test(it.title || '') || offTopicEvent([it.title, ...(it.tags || []).map(t => t && t.name)].join(' '), term)) continue;
     const key = photoKey(it.title || it.id);
     if (keys.has(key)) continue;
     keys.add(key);
