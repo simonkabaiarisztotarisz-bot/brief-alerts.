@@ -265,6 +265,25 @@ async function commonsPhotos(term, n = 2) {
   return out;
 }
 
+// One Wikimedia Commons file picked by name ("File:VisionTek GeForce 256.jpg"), with its credit line
+async function commonsFile(title) {
+  const name = String(title || '').replace(/^file:/i, '').trim();
+  const u = new URL('https://commons.wikimedia.org/w/api.php');
+  const q = { action: 'query', format: 'json', titles: 'File:' + name, prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280' };
+  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+  const r = await fetch(u, { headers: { 'User-Agent': BOT_UA }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('Wikimedia Commons said ' + r.status);
+  const d = await r.json();
+  const pg = Object.values((d.query && d.query.pages) || {})[0];
+  const ii = pg && (pg.imageinfo || [])[0];
+  if (!ii) throw new Error(`there's no Wikimedia Commons file called "${name}"`);
+  const meta = ii.extmetadata || {};
+  const license = clean((meta.LicenseShortName || {}).value || '');
+  if (!license || /fair use|non-free/i.test(license)) throw new Error(`"${name}" isn't free to use`);
+  const artist = clean((meta.Artist || {}).value || '').slice(0, 60) || 'Unknown author';
+  return { url: ii.thumburl || ii.url, credit: 'Wikimedia Commons', attribution: `${artist} (${license})`, key: photoKey(pg.title) };
+}
+
 // Free-to-use photos from Openverse (Flickr and other open photo collections). Only licenses that allow reuse
 // with a credit (CC BY, CC BY-SA, CC0, public domain), and only photos whose title or tags match the search.
 const SOURCE_NAMES = { flickr: 'Flickr', wikimedia: 'Wikimedia Commons', stocksnap: 'StockSnap', rawpixel: 'rawpixel', nappy: 'nappy' };
@@ -293,4 +312,4 @@ async function openversePhotos(term, n = 2) {
   return out;
 }
 
-module.exports = { readArticle, gatherSources, fetchImage, clean, articleImages, parseSrcset, imageSize, outletName, commonsPhotos, openversePhotos };
+module.exports = { readArticle, gatherSources, fetchImage, clean, articleImages, parseSrcset, imageSize, outletName, commonsPhotos, commonsFile, openversePhotos };

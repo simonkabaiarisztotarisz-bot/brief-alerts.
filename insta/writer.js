@@ -423,11 +423,11 @@ function noEmoji(text) {
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function buildCaption(copy, template, outlets, photoCredits = []) {
+function buildCaption(copy, template, outlets, photoCredits = [], opts = {}) {
   // *stars* mark yellow words on the slides; Instagram would show them as real stars
   const parts = [String(copy.caption || '').replace(/\*+([^*\n]+)\*+/g, '$1').replace(/\*/g, '')];
   parts.push('Follow @brief_world_news for news that actually makes sense. Full story: link in bio');
-  if (['B', 'C', 'G', 'H'].includes(template)) parts.push("Swipe until the end if you're interested in joining us.");
+  if (opts.recruit !== undefined ? opts.recruit : ['B', 'C', 'G', 'H'].includes(template)) parts.push("Swipe until the end if you're interested in joining us.");
   if (outlets.length) parts.push(`Original reporting: ${outlets.join(', ')}`);
   if (photoCredits.length) parts.push(`Photos: ${[...new Set(photoCredits)].join('; ')}`);
   parts.push(copy.hashtags.join(' '));
