@@ -25,6 +25,10 @@ on:
         description: 'Optional, with a link: what the post should focus on, like which quote to use'
         required: false
         default: ''
+      copy:
+        description: 'Optional, with a link and a template letter: the post written by hand, as JSON (the AI does not change it)'
+        required: false
+        default: ''
 
 permissions:
   contents: write   # lets the bot put the slide pictures on the ig-media branch so Instagram can download them
@@ -90,6 +94,7 @@ jobs:
           TEMPLATE: ${{ inputs.template }}
           MAX_SLIDES: ${{ inputs.slides }}
           NOTE: ${{ inputs.note }}
+          COPY: ${{ inputs.copy }}
           DISCORD_APPROVER_IDS: ${{ vars.DISCORD_APPROVER_IDS }}
           MAX_POSTS_PER_DAY: ${{ vars.MAX_POSTS_PER_DAY }}
           MIN_HOURS_BETWEEN_POSTS: ${{ vars.MIN_HOURS_BETWEEN_POSTS }}
