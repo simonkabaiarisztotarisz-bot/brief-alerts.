@@ -17,6 +17,10 @@ on:
         description: 'Optional, with a link: a letter A-H to pick the template (blank = the bot picks the one that fits the story)'
         required: false
         default: ''
+      slides:
+        description: 'Optional, with a link: the most slides the draft can have (blank = no limit)'
+        required: false
+        default: ''
 
 permissions:
   contents: write   # lets the bot put the slide pictures on the ig-media branch so Instagram can download them
@@ -80,6 +84,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           MANUAL_URL: ${{ inputs.url }}
           TEMPLATE: ${{ inputs.template }}
+          MAX_SLIDES: ${{ inputs.slides }}
           DISCORD_APPROVER_IDS: ${{ vars.DISCORD_APPROVER_IDS }}
           MAX_POSTS_PER_DAY: ${{ vars.MAX_POSTS_PER_DAY }}
           MIN_HOURS_BETWEEN_POSTS: ${{ vars.MIN_HOURS_BETWEEN_POSTS }}
