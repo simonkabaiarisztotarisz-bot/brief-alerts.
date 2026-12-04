@@ -26,7 +26,7 @@ Unused keys (kicker, kicker_text, s2_sub, stats, s4_title, s4_points, next) can 
   E: `THE SHOCKER: one photo, a label (like NEWS) and a huge all-caps headline that makes people stop scrolling. The title is the single most jaw-dropping TRUE fact of the story, said bluntly: short words, strong verbs, no filler (like "Japan scientists delete the chromosome linked to Down syndrome in lab cells"). Dramatic but 100% accurate: never claim more than the sources say. The caption tells the rest.`,
   F: `THE TWIST: one big photo, a second photo in a circle, an all-caps headline and a short gray line under it. The title is the ironic or surprising part of the story told as a curiosity hook (like "The man who smashed the star was bailed out by the guy who did it the year before"); sub hints at the twist or the connection (like "One act unexpectedly connected them both"). The caption tells the rest.`,
   G: `WHAT JUST HAPPENED: slide 1 (title, sub) is a hook that promises the story (like "What just happened with ...?" or "How ... in 24 hours"). Then one slide per step (steps): the story told in order, one moment per slide, each a punchy sentence with the most interesting detail, each with a photo that shows it. Each step leads into the next, so swiping feels like watching it happen. Hype energy for fun or big stories; calm and respectful for serious or sad ones.`,
-  H: `THE MEME, made from real quotes: one slide per exchange (exchanges), two photos each, subtitle-style text. Each exchange is a setup and a punchline: on top, the setup (a question someone asked, a claim, or the person's own earlier words read back to them); below, the person's real reply, as short and blunt as possible (a one-word or one-line comeback like "True." is best). Pick the exchanges from the sources that are funny, blunt or jaw-dropping. Exact quotes only. Never make fun of victims, deaths or tragedies.`,
+  H: `THE MEME, made from real quotes: one slide per exchange (exchanges), two photos each, subtitle-style text. Each exchange is a setup and a punchline: on top, the setup (a question someone asked, a claim, or the person's own earlier words read back to them); below, the person's real reply, as short and blunt as possible (a one-word or one-line comeback like "True." is best). Pick the exchanges from the sources that are funny, blunt or jaw-dropping. Exact quotes only. Never make fun of victims, deaths or tragedies. Keep the joke on the public moment (the questions, the dodges, the slip-ups), never on anyone's sex life, affair or private life, and never on private people.`,
 };
 // templates with one long headline instead of a short title
 const LONG_TITLE = new Set(['D', 'E', 'F']);
@@ -204,6 +204,7 @@ function normalize(c, template) {
   };
   out.stats = out.stats.length >= 4 ? out.stats.slice(0, 4) : [];
   if (out.two.length < 2) out.two = [];
+  if (Number(c.max_slides) >= 1) out.max_slides = Math.min(10, Math.floor(Number(c.max_slides)));
   return out;
 }
 
@@ -315,10 +316,12 @@ function dropRepeats(copy, template) {
 }
 
 // story = { headline, summary }, sources = [{ outlet, title, text }]
-async function writePost(key, story, sources, template) {
+async function writePost(key, story, sources, template, opts = {}) {
   const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', dateStyle: 'long' });
   const ok = numbersIn(sources.map(s => s.title + '\n' + s.text).join('\n') + '\n' + story.headline + '\n' + (story.summary || ''));
-  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: writePrompt(story, sources, template, today) }];
+  const max = Math.floor(Number(opts.maxSlides) || 0); // the slides box on the Run workflow form
+  const short = max > 0 ? `\nKEEP IT SHORT: this post can have at most ${max} slide${max === 1 ? '' : 's'}.${template === 'H' ? ` Write at most ${max} exchange${max === 1 ? '' : 's'}: only the funniest.` : template === 'G' ? ` Write at most ${Math.max(1, max - 1)} step${max <= 2 ? '' : 's'}.` : ''}` : '';
+  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: writePrompt(story, sources, template, today) + short }];
   let copy = normalize(await groqJSON(key, messages, { maxTokens: 3600, temperature: 0.4 }), template);
 
   // 1) numbers that aren't in the articles  2) a second AI read-through against the sources (facts, repeats, vague lines, order)
@@ -379,6 +382,7 @@ Return {"problems": ["short description", ...], "bad_stats": ["the value of each
     const tagged = '#' + top.term.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (tagged.length > 2 && !copy.hashtags.includes(tagged)) copy.hashtags = [tagged, ...copy.hashtags].slice(0, 5);
   }
+  if (max > 0) copy.max_slides = max;
   return { copy, problems, removedNumbers: stillBad };
 }
 
@@ -392,6 +396,7 @@ Pictures, photos and icons are handled outside of this text: if the request is o
   { maxTokens: 2800, temperature: 0.2 });
   const note = str(out && out.note, 200);
   let c = normalize(out, template);
+  if (copy.max_slides) c.max_slides = copy.max_slides; // a slide limit set when the draft was made stays
   if (!complete(c, template) || (!c.s2_points.length && (copy.s2_points || []).length)) throw new Error('the AI sent back an incomplete post');
   const removedNumbers = badNumbers(allText(c), ok);
   c = dropUnsupported(c, ok, story);

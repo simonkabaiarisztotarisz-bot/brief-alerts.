@@ -48,7 +48,7 @@ const { pickModels, usedModel } = require('./groq');
 const { getTrends, matchTrends, fmtTraffic } = require('./trends');
 const { discord, gatewayHello } = require('./discord');
 const { publishCarousel, whoAmI, deleteMedia, findMediaByCode, deletePermission } = require('./instagram');
-const { renderPost, canRender, slidesFor, slideKinds, spotsOnSlide, photoSpots, photoPrints, samePhoto, TEMPLATES } = require('./render');
+const { renderPost, canRender, slidesFor, trimToSlides, slideKinds, spotsOnSlide, photoSpots, photoPrints, samePhoto, TEMPLATES } = require('./render');
 
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d; };
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
@@ -74,6 +74,7 @@ const CFG = {
   maxPerDay: num(process.env.MAX_POSTS_PER_DAY, 10),
   gapHours: num(process.env.MIN_HOURS_BETWEEN_POSTS, 1),
   maxDraftsPerDay: num(process.env.MAX_DRAFTS_PER_DAY, 15),
+  maxSlides: Math.max(0, Math.floor(num(process.env.MAX_SLIDES, 0))), // the slides box on the Run workflow form (0 = no limit)
   expireHours: num(process.env.DRAFT_EXPIRE_HOURS, 12),
   storyMaxAgeHours: num(process.env.STORY_MAX_AGE_HOURS, 6),
   viralMin: num(process.env.VIRAL_MIN_SCORE, 7),
@@ -468,7 +469,7 @@ function photoLine(d) {
   return `📷 Photos: ${Object.entries(by).map(([k, n]) => `${n} from ${k}`).join(', ')}${empty > 0 ? ` (${empty} spot${empty > 1 ? 's' : ''} still show icons)` : ''}`;
 }
 
-async function makeDraft(I, story, template) {
+async function makeDraft(I, story, template, opts = {}) {
   const id = story.id || 'p' + Date.now().toString(36);
   log(`Making an Instagram draft${template ? ' in template ' + template : ''}: ${story.headline}`);
   const sources = await gatherSources(story.links, { max: 3 });
@@ -476,12 +477,14 @@ async function makeDraft(I, story, template) {
   if (!story.headline) story.headline = sources[0].title;
   let why = '';
   if (!template) ({ template, why } = await chooseTemplate(I, story, sources));
-  let { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template);
+  let { copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template, opts);
+  trimToSlides(template, copy);
   if (!complete(copy, template) && FALLBACK[template]) {
     log(`  the text didn't fit template ${template}, so it's template ${FALLBACK[template]} instead`);
     why = `template ${template} needed ${template === 'G' ? '3 story steps' : '2 word-for-word quotes'} the articles didn't have`;
     template = FALLBACK[template];
-    ({ copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template));
+    ({ copy, problems, removedNumbers } = await writePost(CFG.groqKey, story, sources, template, opts));
+    trimToSlides(template, copy);
   }
   const spots = photoSpots(template, copy);
   const pics = { headline: story.headline, photoPool: await photoPool(sources, copy.photo_ideas, spots + 2), photoTerms: [] };
@@ -859,7 +862,7 @@ async function handleEdit(dc, I, d, m, renderOk) {
         const r = await editPost(CFG.groqKey, { headline: d.headline }, d.src, copy, text, d.template);
         const { sources: _s, ...before } = copy;
         if (JSON.stringify(normalize(r.copy, d.template)) !== JSON.stringify(normalize(before, d.template))) {
-          copy = { ...r.copy, sources: copy.sources };
+          copy = trimToSlides(d.template, { ...r.copy, sources: copy.sources });
           removed = r.removedNumbers;
           textNote = r.note || 'changed the text';
           if (/caption/i.test(text)) cap = ''; // they asked about the caption, so the AI's new caption replaces a hand-written one
@@ -1170,7 +1173,7 @@ async function main() {
       const story = { id: 'm' + Date.now().toString(36), headline: '', summary: '', score: 0, links: [{ outlet: new URL(CFG.url).hostname.replace(/^www\./, ''), link: CFG.url }] };
       try {
         const picked = String(argVal('--template') || process.env.TEMPLATE || '').trim().toUpperCase(); // the template box on the Run workflow form
-        const d = await makeDraft(I, story, TEMPLATES.includes(picked) ? picked : null); // blank: the bot picks the template that fits
+        const d = await makeDraft(I, story, TEMPLATES.includes(picked) ? picked : null, { maxSlides: CFG.maxSlides }); // blank: the bot picks the template that fits
         // stories from a link haven't been rated yet, so ask the AI how likely it is to go viral
         try {
           const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `News story: ${d.headline}\n${d.copy.sub || ''}\n\nRate 1-10 how likely teens on Instagram and TikTok are to share, comment on or search this story (surprising moments, famous people, tech, money, school and big world events score high; routine politics and dry statistics score low). Return JSON {"viral": number}` }], { maxTokens: 400, temperature: 0 });

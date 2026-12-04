@@ -326,7 +326,24 @@ function slidesFor(t, c) {
     if (name === 'matters' && !(Array.isArray(c.s4_points) && c.s4_points.length > 0)) continue;
     out.push(name);
   }
+  // a slide limit (the slides box on the Run workflow form): the closing "follow us" slide goes first, then the last repeated slides
+  const max = Math.floor(Number(c && c.max_slides) || 0);
+  while (max > 0 && out.length > max) {
+    const end = out.lastIndexOf('recruit'), rep = out.map((n, i) => (n.includes(':') && i > 0 ? i : -1)).filter(i => i >= 0).pop();
+    out.splice(end > 0 ? end : rep !== undefined ? rep : out.length - 1, 1);
+  }
   return out;
+}
+
+// with a slide limit, drop the repeated items (exchanges, steps) that no longer get a slide, so no photos are found for them
+function trimToSlides(t, c) {
+  if (!(Number(c && c.max_slides) >= 1)) return c;
+  const shown = slidesFor(t, c);
+  for (const name of LAYOUTS.order[t] || []) {
+    const L = LAYOUTS[t][name];
+    if (L.repeat && Array.isArray(c[L.repeat])) c[L.repeat] = c[L.repeat].slice(0, shown.filter(s => s.startsWith(name + ':')).length);
+  }
+  return c;
 }
 
 // which picture spots are on a slide, and on slide n (counting from 1) of this post
@@ -430,7 +447,7 @@ const samePhoto = (a, b) => { if (!a || !b || a.length !== b.length) return fals
 // is the slide maker installed in this run? (GitHub only installs it when there's something to draw)
 function canRender() { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } }
 
-module.exports = { renderPost, slidesFor, slideKinds, spotsOnSlide, photoSpots, dateET, canRender, photoPrints, samePhoto, PHOTO_SPOTS, TEMPLATES: Object.keys(LAYOUTS.order) };
+module.exports = { renderPost, slidesFor, trimToSlides, slideKinds, spotsOnSlide, photoSpots, dateET, canRender, photoPrints, samePhoto, PHOTO_SPOTS, TEMPLATES: Object.keys(LAYOUTS.order) };
 
 // Try it:  node insta/render.js insta/fixtures/sample-copy.json A out/
 if (require.main === module) {
