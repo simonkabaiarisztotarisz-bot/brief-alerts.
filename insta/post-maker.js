@@ -164,12 +164,25 @@ function templateFor(format, I) {
   for (const t of group) if (age(t) > age(best)) best = t; // never used beats used; a tie keeps the group's order
   return best;
 }
-async function chooseTemplate(I, story, sources) {
+// newest first: the templates of the latest posts and drafts
+const recentTemplates = (I) => [...I.posted.map(p => ({ t: p.template, at: p.at })), ...I.drafts.filter(d => !d.sample).map(d => ({ t: d.template, at: d.createdAt || 0 }))].sort((a, b) => b.at - a.at).map(x => x.t);
+// D, E and F are each one photo with a headline, so next to each other they look almost the same
+const ONE_PHOTO = ['D', 'E', 'F'];
+// keeps the posts from looking the same one after another: not the same template twice in a row,
+// and not a third one-photo post in a row
+const looksRepeated = (t, recent) => t === recent[0] || (ONE_PHOTO.includes(t) && ONE_PHOTO.includes(recent[0]) && ONE_PHOTO.includes(recent[1]));
+// what each format needs from the articles: a meme needs 2 real quotes, a stats slide 4 numbers
+function usable(format, f) {
+  if (format === 'meme' && f.quotes < 2) return 'twist';
+  if (format === 'stats' && f.numbers < 4) return f.chars < 2200 ? 'serious' : 'explainer';
+  return format;
+}
+async function chooseTemplate(I, story, sources, { vary = true } = {}) {
   const f = storyFacts(sources);
-  let format = '', why = '';
+  let ranked = [], why = '';
   if (CFG.groqKey) {
     try {
-      const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `Brief is a teen news account on Instagram. Each post format is for a different kind of story and has its own voice. Pick the one that fits this story best.
+      const r = await groqJSON(CFG.groqKey, [{ role: 'user', content: `Brief is a teen news account on Instagram. Each post format is for a different kind of story and has its own voice. Pick the one that fits this story best, then any others that would also work.
 STORY: ${story.headline}
 START OF THE ARTICLE:
 ${sources[0].text.slice(0, 1600)}
@@ -187,14 +200,24 @@ FORMATS:
 How to choose: a longer story whose value is in its numbers -> "stats"; a longer story whose value is in explaining a complicated situation with sides -> "explainer". Otherwise go by the story's HOOK (the one thing that would make a teen stop scrolling): a funny or blunt real quote -> "meme"; an irony, a coincidence, an unexpected pairing or an absurd detail -> "twist"; one jaw-dropping fact, first or record -> "shock"; a chain of events -> "story"; important news with no playful angle -> "serious".
 Examples: "China cracks down on 'bossy CEO' and time-travel plots in short dramas" -> twist (absurd detail). "China drafts rules for relationships between humans and robots" -> shock. "Senators grill a tech CEO over chips smuggled to China" -> serious. "How a hiker survived 3 days lost in the mountains" -> story. "A pop star and a prime minister team up for a charity song" -> twist (unexpected pairing).
 Never pick "meme" or "twist" for deaths, disasters, violence or other tragedies.
-Return JSON: {"format": "meme|twist|shock|serious|story|stats|explainer", "why": "a few words about this story's hook"}` }], { maxTokens: 700, temperature: 0 });
-      if (FORMATS[r && r.format]) { format = r.format; why = String(r.why || '').slice(0, 80); }
+Return JSON: {"formats": ["the best fit", "the next best fit", "a third if it also works"], "why": "a few words about this story's hook"}, using only these names: meme, twist, shock, serious, story, stats, explainer.` }], { maxTokens: 700, temperature: 0 });
+      ranked = [...new Set([r && r.format, ...(Array.isArray(r && r.formats) ? r.formats : [])])].filter(x => FORMATS[x]);
+      if (ranked.length) why = String(r.why || '').slice(0, 80);
     } catch (e) { log('  could not ask the AI which template fits: ' + e.message); }
   }
-  if (!format) { format = formatByRules(f); why = 'picked from the article length, numbers and quotes'; }
-  // what each format needs from the articles
-  if (format === 'meme' && f.quotes < 2) { format = 'twist'; why = 'not enough direct quotes for the meme template'; }
-  if (format === 'stats' && f.numbers < 4) { format = f.chars < 2200 ? 'serious' : 'explainer'; why = 'not enough numbers for a stats slide'; }
+  if (!ranked.length) { ranked = [formatByRules(f)]; why = 'picked from the article length, numbers and quotes'; }
+  const formats = [...new Set(ranked.map(x => usable(x, f)))];
+  if (formats[0] !== ranked[0]) why = ranked[0] === 'meme' ? 'not enough direct quotes for the meme template' : 'not enough numbers for a stats slide';
+  let format = formats[0];
+  if (vary) {
+    const recent = recentTemplates(I);
+    const other = formats.find(x => !looksRepeated(templateFor(x, I), recent));
+    if (other && other !== format) {
+      log(`  ${format} would look too much like the last post${ONE_PHOTO.includes(recent[1]) ? 's' : ''}, so it's the AI's next pick, ${other}`);
+      why = `${why} (next pick, so posts don't all look the same)`;
+      format = other;
+    }
+  }
   const template = templateFor(format, I);
   log(`  picked template ${template} (${format}): ${why}`);
   return { template, why: `${format}: ${why}` };
@@ -481,7 +504,7 @@ async function makeDraft(I, story, template, opts = {}) {
   if (!sources.length) throw new Error("couldn't read any of the articles (the sites blocked the bot or the pages were too short)");
   if (!story.headline) story.headline = sources[0].title;
   let why = '';
-  if (!template) ({ template, why } = await chooseTemplate(I, story, sources));
+  if (!template) ({ template, why } = await chooseTemplate(I, story, sources, { vary: !CFG.url })); // a link you sent gets the best fit, even if it repeats
   let copy, problems = [], removedNumbers = [];
   if (opts.hand) {
     // written by hand (the copy box): the text goes on the slides as it is
@@ -1157,6 +1180,8 @@ async function main() {
 
   // Used by the GitHub workflow to decide whether to install the slide maker this run
   if (ARGS.has('--needs-render')) {
+    // a draft past its time is deleted at the start of the run, which frees a spot for a new one (nothing here is saved)
+    for (const d of I.drafts) if (d.status === 'pending' && Date.now() - (d.updatedAt || d.createdAt) > CFG.expireHours * HOUR) d.status = 'expired';
     const waiting = freshQueue(I).length > 0 || scoutDue(I) || CFG.mode === 'trend';
     const yes = CFG.mode !== 'check' && (!!CFG.url || CFG.mode === 'sample' || (!!CFG.botToken && !!CFG.groqKey && waiting && !whyNotDraft(I)) || await editsWaiting(I));
     console.log('render=' + (yes ? 'true' : 'false'));
@@ -1230,6 +1255,8 @@ async function main() {
       }
       if (story && why) log('Not making a new post:', why);
       else if (story && !CFG.groqKey) log('Not making a new post: GROQ_API_KEY is missing');
+      // a spot opened up during this run (a ✅, ❌ or deleted draft), after the step that installs the slide maker
+      else if (story && !canRender()) log("Not making a new post this run: the slide maker isn't installed in this run, so the next run will make it");
       else if (story) {
         story.tries = (story.tries || 0) + 1;
         try {
@@ -1250,4 +1277,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
-module.exports = { main, nextTemplate, pickStory, whyNotDraft };
+module.exports = { main, nextTemplate, pickStory, whyNotDraft, chooseTemplate };
