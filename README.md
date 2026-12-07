@@ -20,6 +20,7 @@
      - **G** (what just happened): a cover plus one photo slide per moment, for stories that unfold step by step
      - **H** (meme): two photos per slide with subtitle-style text: a setup and a punchline in the people's exact words, for funny or blunt exchanges (only when the articles have the quotes, never for tragedies)
      - the Discord preview says which template it picked and why. D, E and F are single photos (the caption tells the details); the rest are carousels
+     - so the posts don't all look the same, the bot never uses the same template twice in a row and never makes a third single-photo post in a row: it takes the AI's next-best pick instead. A link you send with the url box always gets the best fit
 3. A preview shows up in your Discord channel with ✅ and ❌ under it. Tap ✅ and it posts to Instagram within about 5–15 minutes. Tap ❌ to skip it.
 4. **Something to fix first?** Anyone in the channel can reply to the preview:
    - say what to change in plain words ("take out the Moon part", "make the title shorter") and the AI redoes the post, still using only facts from the articles
